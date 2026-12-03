@@ -56,6 +56,10 @@ services:
     build: ./apps/services/auth-service
     environment:
       PORT: 4101
+      DATABASE_URL: postgresql://jasakita:jasakita@postgres:5432/jasakita_auth
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+    depends_on:
+      - postgres
     ports:
       - "4101:4101"
 
@@ -70,6 +74,9 @@ services:
     build: ./apps/services/catalog-service
     environment:
       PORT: 4103
+      DATABASE_URL: postgresql://jasakita:jasakita@postgres:5432/jasakita_catalog
+    depends_on:
+      - postgres
     ports:
       - "4103:4103"
 

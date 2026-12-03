@@ -164,12 +164,14 @@ diikuti publikasi event, gunakan transactional outbox dan consumer idempotent.
 - Shared contracts dengan Zod
 - PostgreSQL, Redis, RabbitMQ, dan MinIO untuk development lokal
 - Auth register/login dengan password hashing dan JWT
+- Catalog category/service CRUD dengan Prisma
+- Docker Prisma Client generation dan service database environment
 - Order state machine dasar
 
 ### Berikutnya
 
 - Gateway authorization dan identity propagation penuh
-- Provider dan catalog CRUD
+- Provider CRUD
 - Order API dengan ownership check
 - Payment gateway sandbox dan webhook signature verification
 - RabbitMQ event publisher/consumer
