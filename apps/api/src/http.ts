@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { randomUUID } from "node:crypto";
+import { config } from "./config";
 
 export class HttpError extends Error {
   constructor(
@@ -28,9 +29,8 @@ export const securityHeaders: RequestHandler = (_req, res, next) => {
 };
 
 export const cors: RequestHandler = (req, res, next) => {
-  const configuredOrigin = process.env.CORS_ORIGIN || "http://localhost:3000";
   const origin = req.header("origin");
-  if (origin && (configuredOrigin === "*" || origin === configuredOrigin)) {
+  if (origin && (config.corsOrigin === "*" || origin === config.corsOrigin)) {
     res.setHeader("access-control-allow-origin", origin);
     res.setHeader("vary", "Origin");
     res.setHeader("access-control-allow-credentials", "true");

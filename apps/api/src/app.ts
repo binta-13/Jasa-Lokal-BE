@@ -6,9 +6,12 @@ export function createApp() {
   app.disable("x-powered-by");
   app.use(requestId, securityHeaders, cors, express.json({ limit: "1mb" }));
 
-  app.get("/health", (_req, res) => {
+  const health = (_req: express.Request, res: express.Response) => {
     res.status(200).json({ data: { status: "ok", service: "jasakita-api" }, error: null, meta: {} });
-  });
+  };
+
+  app.get("/health", health);
+  app.get("/api/v1/health", health);
 
   app.use(notFound, errorHandler);
   return app;
