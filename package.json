@@ -6,8 +6,13 @@
     "node": "20.x"
   },
   "scripts": {
-    "build": "pnpm --filter @jasakita/api build",
-    "dev": "pnpm --filter @jasakita/api dev",
-    "start": "pnpm --filter @jasakita/api start"
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "dev:gateway": "pnpm --filter @jasakita/api-gateway dev",
+    "dev:auth": "pnpm --filter @jasakita/auth-service dev",
+    "dev:provider": "pnpm --filter @jasakita/provider-service dev",
+    "dev:catalog": "pnpm --filter @jasakita/catalog-service dev",
+    "dev:order": "pnpm --filter @jasakita/order-service dev",
+    "dev:payment": "pnpm --filter @jasakita/payment-service dev"
   }
 }

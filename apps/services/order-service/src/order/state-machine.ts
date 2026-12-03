@@ -1,13 +1,6 @@
 export const ORDER_STATUS = {
-  PENDING: "PENDING",
-  ACCEPTED: "ACCEPTED",
-  PAID: "PAID",
-  IN_PROGRESS: "IN_PROGRESS",
-  COMPLETED: "COMPLETED",
-  REVIEWED: "REVIEWED",
-  REJECTED: "REJECTED",
-  CANCELLED: "CANCELLED",
-  EXPIRED: "EXPIRED",
+  PENDING: "PENDING", ACCEPTED: "ACCEPTED", PAID: "PAID", IN_PROGRESS: "IN_PROGRESS",
+  COMPLETED: "COMPLETED", REVIEWED: "REVIEWED", REJECTED: "REJECTED", CANCELLED: "CANCELLED", EXPIRED: "EXPIRED",
 } as const;
 
 export type OrderStatus = (typeof ORDER_STATUS)[keyof typeof ORDER_STATUS];
@@ -19,11 +12,7 @@ const transitions: Record<OrderStatus, Partial<Record<OrderEvent, OrderStatus>>>
   ACCEPTED: { PAY: "PAID", CANCEL: "CANCELLED" },
   PAID: { START: "IN_PROGRESS", CANCEL: "CANCELLED" },
   IN_PROGRESS: { COMPLETE: "COMPLETED", CANCEL: "CANCELLED" },
-  COMPLETED: { REVIEW: "REVIEWED" },
-  REVIEWED: {},
-  REJECTED: {},
-  CANCELLED: {},
-  EXPIRED: {},
+  COMPLETED: { REVIEW: "REVIEWED" }, REVIEWED: {}, REJECTED: {}, CANCELLED: {}, EXPIRED: {},
 };
 
 const actorRules: Record<OrderEvent, OrderActor[]> = {
@@ -36,8 +25,4 @@ export function transitionOrder(status: OrderStatus, event: OrderEvent, actor: O
   const nextStatus = transitions[status][event];
   if (!nextStatus) throw new Error(`Transisi ${status} -> ${event} tidak valid`);
   return nextStatus;
-}
-
-export function canTransition(status: OrderStatus, event: OrderEvent, actor: OrderActor): boolean {
-  try { transitionOrder(status, event, actor); return true; } catch { return false; }
 }

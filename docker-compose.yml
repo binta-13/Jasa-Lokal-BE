@@ -10,6 +10,7 @@ services:
       - "5432:5432"
     volumes:
       - jasakita-postgres:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
 
   redis:
     image: redis:7-alpine
@@ -19,6 +20,75 @@ services:
     volumes:
       - jasakita-redis:/data
 
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: jasakita
+      RABBITMQ_DEFAULT_PASS: jasakita
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - jasakita-rabbitmq:/var/lib/rabbitmq
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio12345
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - jasakita-minio:/data
+
+  api-gateway:
+    build: ./apps/api-gateway
+    environment:
+      PORT: 4000
+    ports:
+      - "4000:4000"
+
+  auth-service:
+    build: ./apps/services/auth-service
+    environment:
+      PORT: 4101
+    ports:
+      - "4101:4101"
+
+  provider-service:
+    build: ./apps/services/provider-service
+    environment:
+      PORT: 4102
+    ports:
+      - "4102:4102"
+
+  catalog-service:
+    build: ./apps/services/catalog-service
+    environment:
+      PORT: 4103
+    ports:
+      - "4103:4103"
+
+  order-service:
+    build: ./apps/services/order-service
+    environment:
+      PORT: 4104
+    ports:
+      - "4104:4104"
+
+  payment-service:
+    build: ./apps/services/payment-service
+    environment:
+      PORT: 4105
+    ports:
+      - "4105:4105"
+
 volumes:
   jasakita-postgres:
   jasakita-redis:
+  jasakita-rabbitmq:
+  jasakita-minio:

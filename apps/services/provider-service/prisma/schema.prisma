@@ -1,0 +1,25 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+enum VerificationStatus { PENDING VERIFIED REJECTED }
+model ProviderProfile {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  displayName String
+  bio String?
+  city String
+  latitude Decimal? @db.Decimal(9, 6)
+  longitude Decimal? @db.Decimal(9, 6)
+  verificationStatus VerificationStatus @default(PENDING)
+  ratingAvg Decimal @default(0) @db.Decimal(3, 2)
+  ratingCount Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model Availability {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  dayOfWeek Int
+  startTime String
+  endTime String
+  @@index([providerId, dayOfWeek])
+}
