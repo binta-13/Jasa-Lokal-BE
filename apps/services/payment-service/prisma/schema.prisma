@@ -1,6 +1,18 @@
-generator client { provider = "prisma-client-js" }
-datasource db { provider = "postgresql" url = env("DATABASE_URL") }
-enum PaymentStatus { PENDING PAID FAILED EXPIRED REFUNDED }
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+}
 model Payment {
   id String @id @default(uuid()) @db.Uuid
   orderId String @unique @db.Uuid
