@@ -107,6 +107,10 @@ POST /api/v1/auth/register
 POST /api/v1/auth/login
 GET  /api/v1/auth/me
 GET  /api/v1/provider/health
+POST /api/v1/provider/apply
+GET  /api/v1/provider/me
+PATCH /api/v1/provider/me
+PUT  /api/v1/provider/me/availability
 GET  /api/v1/catalog/health
 GET  /api/v1/order/health
 GET  /api/v1/payment/health
@@ -164,6 +168,7 @@ diikuti publikasi event, gunakan transactional outbox dan consumer idempotent.
 - Shared contracts dengan Zod
 - PostgreSQL, Redis, RabbitMQ, dan MinIO untuk development lokal
 - Auth register/login dengan password hashing dan JWT
+- Provider apply, profile, public profile, dan availability
 - Catalog category/service CRUD dengan Prisma
 - Docker Prisma Client generation dan service database environment
 - Order state machine dasar
@@ -171,7 +176,7 @@ diikuti publikasi event, gunakan transactional outbox dan consumer idempotent.
 ### Berikutnya
 
 - Gateway authorization dan identity propagation penuh
-- Provider CRUD
+- Catalog ownership check dan authorization penuh
 - Order API dengan ownership check
 - Payment gateway sandbox dan webhook signature verification
 - RabbitMQ event publisher/consumer

@@ -67,6 +67,10 @@ services:
     build: ./apps/services/provider-service
     environment:
       PORT: 4102
+      DATABASE_URL: postgresql://jasakita:jasakita@postgres:5432/jasakita_provider
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+    depends_on:
+      - postgres
     ports:
       - "4102:4102"
 
