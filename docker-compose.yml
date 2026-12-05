@@ -49,6 +49,12 @@ services:
     build: ./apps/api-gateway
     environment:
       PORT: 4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      AUTH_SERVICE_URL: http://auth-service:4101
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+      ORDER_SERVICE_URL: http://order-service:4104
+      PAYMENT_SERVICE_URL: http://payment-service:4105
     ports:
       - "4000:4000"
 
@@ -58,6 +64,9 @@ services:
       PORT: 4101
       DATABASE_URL: postgresql://jasakita:jasakita@postgres:5432/jasakita_auth
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
     depends_on:
       - postgres
     ports:
@@ -69,6 +78,7 @@ services:
       PORT: 4102
       DATABASE_URL: postgresql://jasakita:jasakita@postgres:5432/jasakita_provider
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      CATALOG_SERVICE_URL: http://catalog-service:4103
     depends_on:
       - postgres
     ports:

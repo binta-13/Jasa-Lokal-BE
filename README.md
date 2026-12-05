@@ -105,8 +105,14 @@ GET  /health
 GET  /api/v1/auth/health
 POST /api/v1/auth/register
 POST /api/v1/auth/login
+POST /api/v1/auth/refresh
+POST /api/v1/auth/logout
 GET  /api/v1/auth/me
 GET  /api/v1/provider/health
+GET  /api/v1/provider?city=&q=&category=&categoryId=&sort=rating|newest&page=1&limit=20   (publik, hanya VERIFIED)
+GET  /api/v1/provider/categories   (publik: kategori yang punya provider VERIFIED + jumlahnya)
+GET  /api/v1/provider/:id          (publik, hanya VERIFIED)
+PUT  /api/v1/provider/me/categories   body: { "categoryIds": ["<uuid>", ...] }
 POST /api/v1/provider/apply
 GET  /api/v1/provider/me
 PATCH /api/v1/provider/me
@@ -128,6 +134,33 @@ Content-Type: application/json
   "password": "password123"
 }
 ```
+
+## Autentikasi (Cookie httpOnly)
+
+Token **tidak pernah** dikirim di body response. Register, login, dan refresh
+membalas `{ data: { user } }` dan memasang dua cookie `httpOnly`:
+
+| Cookie | Isi | Path | Umur |
+|---|---|---|---|
+| `jk_access_token` | JWT access token | `/` | 15 menit |
+| `jk_refresh_token` | Refresh token acak (DB hanya menyimpan hash) | `/api/v1/auth` | `REFRESH_TOKEN_TTL_DAYS` (default 7 hari) |
+
+Alur di frontend:
+
+1. Semua request ke gateway memakai `credentials: "include"` (fetch) atau
+   `withCredentials: true` (axios). Jangan menyimpan token di `localStorage`
+   atau state JS.
+2. Jika API membalas `401`, panggil `POST /api/v1/auth/refresh` sekali, lalu
+   ulangi request. Jika refresh juga `401`, arahkan user ke halaman login.
+3. Logout: `POST /api/v1/auth/logout` (mencabut refresh token, menghapus cookie).
+
+Refresh token dirotasi setiap kali dipakai. Jika refresh token lama dipakai
+ulang (indikasi pencurian), semua sesi user tersebut dicabut.
+
+Gateway mengaktifkan CORS dengan `credentials: true` untuk origin di
+`CORS_ORIGIN`, meneruskan header `Cookie` ke service dan `Set-Cookie` ke
+browser, serta menolak request non-GET dari origin yang tidak diizinkan.
+Header `Authorization: Bearer` tetap diterima untuk klien non-browser.
 
 ## Development Commands
 
@@ -168,6 +201,8 @@ diikuti publikasi event, gunakan transactional outbox dan consumer idempotent.
 - Shared contracts dengan Zod
 - PostgreSQL, Redis, RabbitMQ, dan MinIO untuk development lokal
 - Auth register/login dengan password hashing dan JWT
+- Sesi berbasis httpOnly cookie, refresh token rotation, dan logout
+- CORS gateway dengan credentials dan penerusan cookie
 - Provider apply, profile, public profile, dan availability
 - Catalog category/service CRUD dengan Prisma
 - Docker Prisma Client generation dan service database environment

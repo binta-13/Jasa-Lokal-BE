@@ -25,6 +25,7 @@ model ProviderProfile {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   availability Availability[]
+  categories ProviderCategory[]
 }
 model Availability {
   id String @id @default(uuid()) @db.Uuid
@@ -34,4 +35,17 @@ model Availability {
   endTime String
   provider ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
   @@index([providerId, dayOfWeek])
+}
+// Relasi provider <-> kategori. Category dimiliki catalog-service (database terpisah), jadi tidak ada
+// foreign key: categoryId divalidasi ke catalog-service saat disimpan, nama & slug disimpan sebagai snapshot.
+model ProviderCategory {
+  providerId String @db.Uuid
+  categoryId String @db.Uuid
+  categoryName String
+  categorySlug String
+  createdAt DateTime @default(now())
+  provider ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  @@id([providerId, categoryId])
+  @@index([categoryId])
+  @@index([categorySlug])
 }
