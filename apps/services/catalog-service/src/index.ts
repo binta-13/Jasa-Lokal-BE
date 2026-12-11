@@ -1,59 +1,314 @@
-import Fastify from "fastify";
-import { PrismaClient, PriceType } from "@prisma/client";
+import "./env";
+import Fastify, { type FastifyRequest } from "fastify";
+import { Prisma, PrismaClient, PriceType } from "./generated/client";
+import { env } from "./env";
+import { createEventEnvelope } from "@jasakita/service-kit";
+import {
+  createAuthGuard,
+  fetchJson,
+  UpstreamError,
+  type AuthenticatedRequest,
+} from "@jasakita/service-kit";
+import { createRequestId, loggerOptions } from "@jasakita/observability";
+import { RabbitBroker } from "@jasakita/service-kit";
+import { OutboxPublisher } from "@jasakita/service-kit";
 
-const app = Fastify({ logger: true });
+const app = Fastify({
+  logger: loggerOptions,
+  requestIdHeader: "x-request-id",
+  genReqId: createRequestId,
+  bodyLimit: 1_048_576,
+});
 const prisma = new PrismaClient();
-const port = Number(process.env.PORT || 4103);
-const service = "catalog-service";
-const error = (code: string, message: string) => ({ data: null, error: { code, message }, meta: {} });
-
-app.get("/health", async () => ({ data: { status: "ok", service }, error: null, meta: {} }));
-app.get("/ready", async (_request, reply) => {
-  try { await prisma.$queryRaw`SELECT 1`; return { data: { status: "ready", service }, error: null, meta: {} }; }
-  catch { return reply.code(503).send(error("DATABASE_UNAVAILABLE", "Database belum siap")); }
+const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
+const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
+const serviceName = "catalog-service";
+const error = (code: string, message: string) => ({
+  data: null,
+  error: { code, message },
+  meta: {},
 });
-app.get("/categories", async () => ({ data: await prisma.category.findMany({ orderBy: { name: "asc" } }), error: null, meta: {} }));
+const authGuard = createAuthGuard(env.JWT_SECRET);
 
-app.post<{ Body: { name: string; slug: string; parentId?: string } }>("/categories", async (request, reply) => {
-  const { name, slug, parentId } = request.body;
-  if (!name?.trim() || !slug?.trim()) return reply.code(400).send(error("VALIDATION_ERROR", "Nama dan slug kategori wajib diisi"));
+async function getMyProvider(request: FastifyRequest) {
+  const authorization = request.headers.authorization ?? "";
   try {
-    const category = await prisma.category.create({ data: { name: name.trim(), slug: slug.trim().toLowerCase(), parentId } });
-    return reply.code(201).send({ data: category, error: null, meta: {} });
-  } catch { return reply.code(409).send(error("CATEGORY_ALREADY_EXISTS", "Slug kategori sudah digunakan")); }
+    const response = await fetchJson<{ data: { id: string; verificationStatus: string } }>(
+      `${env.PROVIDER_SERVICE_URL}/me`,
+      { headers: { authorization }, requestId: request.id },
+    );
+    return response.data;
+  } catch (err) {
+    if (err instanceof UpstreamError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+async function assertServiceOwner(request: FastifyRequest, serviceId: string) {
+  const claims = (request as AuthenticatedRequest).user;
+  const existing = await prisma.service.findUnique({ where: { id: serviceId } });
+  if (!existing) throw new UpstreamError(404, "SERVICE_NOT_FOUND", "Layanan tidak ditemukan");
+  if (claims.role === "ADMIN") return existing;
+  const provider = await getMyProvider(request);
+  if (!provider || provider.id !== existing.providerId) {
+    throw new UpstreamError(403, "FORBIDDEN", "Tidak berhak mengubah layanan ini");
+  }
+  return existing;
+}
+
+async function emitServiceUpdated(
+  tx: Prisma.TransactionClient,
+  service: {
+    id: string;
+    providerId: string;
+    categoryId: string;
+    title: string;
+    description: string;
+    priceType: PriceType;
+    price: Prisma.Decimal;
+    isActive: boolean;
+    updatedAt: Date;
+  },
+  action: "CREATED" | "UPDATED" | "DEACTIVATED",
+  requestId: string,
+) {
+  const event = createEventEnvelope({
+    eventType: "catalog.service-updated.v1",
+    producer: serviceName,
+    correlationId: requestId,
+    data: {
+      serviceId: service.id,
+      providerId: service.providerId,
+      categoryId: service.categoryId,
+      title: service.title,
+      description: service.description,
+      priceType: service.priceType,
+      price: Math.round(Number(service.price)),
+      isActive: service.isActive,
+      action,
+      updatedAt: service.updatedAt.toISOString(),
+    },
+  });
+
+  await tx.outboxEvent.create({
+    data: {
+      aggregateType: "Service",
+      aggregateId: service.id,
+      eventType: event.eventType,
+      payload: event as Prisma.InputJsonValue,
+    },
+  });
+}
+
+app.get("/health", async () => ({
+  data: { status: "ok", service: serviceName },
+  error: null,
+  meta: {},
+}));
+app.get("/ready", async (_request, reply) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return { data: { status: "ready", service: serviceName }, error: null, meta: {} };
+  } catch {
+    return reply.code(503).send(error("DATABASE_UNAVAILABLE", "Database belum siap"));
+  }
 });
 
-app.get<{ Querystring: { providerId?: string; categoryId?: string; q?: string } }>("/services", async (request) => {
-  const { providerId, categoryId, q } = request.query;
-  const items = await prisma.service.findMany({
-    where: { isActive: true, ...(providerId ? { providerId } : {}), ...(categoryId ? { categoryId } : {}), ...(q ? { OR: [{ title: { contains: q, mode: "insensitive" } }, { description: { contains: q, mode: "insensitive" } }] } : {}) },
-    orderBy: { createdAt: "desc" },
-  });
-  return { data: items, error: null, meta: { count: items.length } };
-});
+app.get("/categories", async () => ({
+  data: await prisma.category.findMany({ orderBy: { name: "asc" } }),
+  error: null,
+  meta: {},
+}));
+
+app.post<{ Body: { name: string; slug: string; parentId?: string } }>(
+  "/categories",
+  { preHandler: authGuard },
+  async (request, reply) => {
+    if ((request as AuthenticatedRequest).user.role !== "ADMIN")
+      return reply.code(403).send(error("FORBIDDEN", "Hanya admin yang dapat membuat kategori"));
+    const { name, slug, parentId } = request.body;
+    if (!name?.trim() || !slug?.trim())
+      return reply.code(400).send(error("VALIDATION_ERROR", "Nama dan slug kategori wajib diisi"));
+    try {
+      const category = await prisma.category.create({
+        data: { name: name.trim(), slug: slug.trim().toLowerCase(), parentId },
+      });
+      return reply.code(201).send({ data: category, error: null, meta: { requestId: request.id } });
+    } catch {
+      return reply
+        .code(409)
+        .send(error("CATEGORY_ALREADY_EXISTS", "Slug kategori sudah digunakan"));
+    }
+  },
+);
+
+app.get<{ Querystring: { providerId?: string; categoryId?: string; q?: string } }>(
+  "/services",
+  async (request) => {
+    const { providerId, categoryId, q } = request.query;
+    const items = await prisma.service.findMany({
+      where: {
+        isActive: true,
+        ...(providerId ? { providerId } : {}),
+        ...(categoryId ? { categoryId } : {}),
+        ...(q
+          ? {
+              OR: [
+                { title: { contains: q, mode: "insensitive" } },
+                { description: { contains: q, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return { data: items, error: null, meta: { count: items.length } };
+  },
+);
 
 app.get<{ Params: { id: string } }>("/services/:id", async (request, reply) => {
   const item = await prisma.service.findUnique({ where: { id: request.params.id } });
-  if (!item || !item.isActive) return reply.code(404).send(error("SERVICE_NOT_FOUND", "Layanan tidak ditemukan"));
+  if (!item || !item.isActive)
+    return reply.code(404).send(error("SERVICE_NOT_FOUND", "Layanan tidak ditemukan"));
   return { data: item, error: null, meta: {} };
 });
 
-app.post<{ Body: { providerId: string; categoryId: string; title: string; description: string; priceType: PriceType; price: number } }>("/services", async (request, reply) => {
+app.post<{
+  Body: {
+    categoryId: string;
+    title: string;
+    description: string;
+    priceType: PriceType;
+    price: number;
+  };
+}>("/services", { preHandler: authGuard }, async (request, reply) => {
+  const claims = (request as AuthenticatedRequest).user;
+  const provider = claims.role === "ADMIN" ? null : await getMyProvider(request);
+  if (claims.role !== "ADMIN" && !provider)
+    return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
+
   const body = request.body;
-  if (!body.providerId || !body.categoryId || !body.title?.trim() || !body.description?.trim() || !Object.values(PriceType).includes(body.priceType) || !Number.isFinite(body.price) || body.price <= 0) return reply.code(400).send(error("VALIDATION_ERROR", "Data layanan tidak valid"));
-  const item = await prisma.service.create({ data: { providerId: body.providerId, categoryId: body.categoryId, title: body.title.trim(), description: body.description.trim(), priceType: body.priceType, price: body.price } });
-  return reply.code(201).send({ data: item, error: null, meta: {} });
+  if (
+    !body.categoryId ||
+    !body.title?.trim() ||
+    !body.description?.trim() ||
+    !Object.values(PriceType).includes(body.priceType) ||
+    !Number.isFinite(body.price) ||
+    body.price <= 0
+  ) {
+    return reply.code(400).send(error("VALIDATION_ERROR", "Data layanan tidak valid"));
+  }
+  if (!provider)
+    return reply
+      .code(400)
+      .send(error("VALIDATION_ERROR", "Admin harus membuat layanan melalui akun provider"));
+
+  try {
+    const item = await prisma.$transaction(async (tx) => {
+      const created = await tx.service.create({
+        data: {
+          providerId: provider.id,
+          categoryId: body.categoryId,
+          title: body.title.trim(),
+          description: body.description.trim(),
+          priceType: body.priceType,
+          price: body.price,
+        },
+      });
+      await emitServiceUpdated(tx, created, "CREATED", request.id);
+      return created;
+    });
+    return reply.code(201).send({ data: item, error: null, meta: { requestId: request.id } });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003") {
+      return reply.code(400).send(error("VALIDATION_ERROR", "Kategori tidak ditemukan"));
+    }
+    throw err;
+  }
 });
 
-app.patch<{ Params: { id: string }; Body: { title?: string; description?: string; price?: number; isActive?: boolean } }>("/services/:id", async (request, reply) => {
-  try { return { data: await prisma.service.update({ where: { id: request.params.id }, data: request.body }), error: null, meta: {} }; }
-  catch { return reply.code(404).send(error("SERVICE_NOT_FOUND", "Layanan tidak ditemukan")); }
+app.patch<{
+  Params: { id: string };
+  Body: { title?: string; description?: string; price?: number; isActive?: boolean };
+}>("/services/:id", { preHandler: authGuard }, async (request, reply) => {
+  const existing = await assertServiceOwner(request, request.params.id);
+  const body = request.body;
+  if (body.price !== undefined && (!Number.isFinite(body.price) || body.price <= 0)) {
+    return reply.code(400).send(error("VALIDATION_ERROR", "Harga tidak valid"));
+  }
+
+  const item = await prisma.$transaction(async (tx) => {
+    const updated = await tx.service.update({
+      where: { id: existing.id },
+      data: {
+        ...(body.title !== undefined ? { title: body.title.trim() } : {}),
+        ...(body.description !== undefined ? { description: body.description.trim() } : {}),
+        ...(body.price !== undefined ? { price: body.price } : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+      },
+    });
+    await emitServiceUpdated(
+      tx,
+      updated,
+      body.isActive === false ? "DEACTIVATED" : "UPDATED",
+      request.id,
+    );
+    return updated;
+  });
+
+  return { data: item, error: null, meta: { requestId: request.id } };
 });
 
-app.delete<{ Params: { id: string } }>("/services/:id", async (request, reply) => {
-  try { await prisma.service.update({ where: { id: request.params.id }, data: { isActive: false } }); return reply.code(204).send(); }
-  catch { return reply.code(404).send(error("SERVICE_NOT_FOUND", "Layanan tidak ditemukan")); }
+app.delete<{ Params: { id: string } }>(
+  "/services/:id",
+  { preHandler: authGuard },
+  async (request, reply) => {
+    const existing = await assertServiceOwner(request, request.params.id);
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.service.update({
+        where: { id: existing.id },
+        data: { isActive: false },
+      });
+      await emitServiceUpdated(tx, updated, "DEACTIVATED", request.id);
+    });
+    return reply.code(204).send();
+  },
+);
+
+app.setErrorHandler((err, request, reply) => {
+  if (err instanceof UpstreamError) {
+    const code = err.status === 404 ? "NOT_FOUND" : err.status === 403 ? "FORBIDDEN" : err.code;
+    return reply
+      .code(err.status)
+      .send({ ...error(code, err.message), meta: { requestId: request.id } });
+  }
+  request.log.error({ err }, "Unhandled catalog-service error");
+  return reply.code(500).send({
+    ...error("INTERNAL_ERROR", "Terjadi kesalahan internal"),
+    meta: { requestId: request.id },
+  });
 });
 
-app.listen({ port, host: "0.0.0.0" }).catch((err) => { app.log.error(err); process.exit(1); });
+async function main() {
+  outbox.start();
+  broker.connectWithRetry().catch((err) => {
+    app.log.error({ err }, "RabbitMQ unavailable; outbox will retry publishing");
+  });
+  await app.listen({ port: env.PORT, host: "0.0.0.0" });
 
+  const shutdown = async (signal: string) => {
+    app.log.info({ signal }, "Shutting down catalog-service");
+    outbox.stop();
+    await broker.close();
+    await app.close();
+    await prisma.$disconnect();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+}
+
+main().catch((err) => {
+  app.log.error(err);
+  process.exit(1);
+});

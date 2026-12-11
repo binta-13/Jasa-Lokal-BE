@@ -7,12 +7,29 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "build:shared": "pnpm --filter @jasakita/contracts --filter @jasakita/observability --filter @jasakita/service-kit build",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm -r --workspace-concurrency=1 db:generate",
+    "db:migrate": "pnpm -r --workspace-concurrency=1 db:migrate",
+    "db:deploy": "pnpm -r --workspace-concurrency=1 db:deploy",
     "dev:gateway": "pnpm --filter @jasakita/api-gateway dev",
     "dev:auth": "pnpm --filter @jasakita/auth-service dev",
     "dev:provider": "pnpm --filter @jasakita/provider-service dev",
     "dev:catalog": "pnpm --filter @jasakita/catalog-service dev",
     "dev:order": "pnpm --filter @jasakita/order-service dev",
-    "dev:payment": "pnpm --filter @jasakita/payment-service dev"
+    "dev:payment": "pnpm --filter @jasakita/payment-service dev",
+    "dev:search": "pnpm --filter @jasakita/search-service dev",
+    "dev:notification": "pnpm --filter @jasakita/notification-service dev",
+    "dev:review": "pnpm --filter @jasakita/review-service dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "prettier": "^3.4.2",
+    "typescript-eslint": "^8.75.0"
   }
 }

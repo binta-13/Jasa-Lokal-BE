@@ -1,22 +1,18 @@
-import { z } from "zod";
+export * from "./schemas/common";
+export * from "./schemas/auth";
+export * from "./schemas/provider";
+export * from "./schemas/catalog";
+export * from "./schemas/order";
+export * from "./schemas/payment";
+export * from "./schemas/review";
+export * from "./schemas/notification";
+export * from "./schemas/search";
 
-export const orderStatusSchema = z.enum([
-  "PENDING", "ACCEPTED", "PAID", "IN_PROGRESS", "COMPLETED", "REVIEWED",
-  "REJECTED", "CANCELLED", "EXPIRED",
-]);
-
-export const healthResponseSchema = z.object({
-  data: z.object({ status: z.literal("ok"), service: z.string() }),
-  error: z.null(),
-  meta: z.record(z.string(), z.unknown()),
-});
-
-export const paymentSucceededEventSchema = z.object({
-  eventId: z.string().uuid(),
-  eventType: z.literal("payment.succeeded.v1"),
-  occurredAt: z.string().datetime(),
-  data: z.object({ orderId: z.string().uuid(), paymentId: z.string().uuid(), amount: z.number().positive(), currency: z.string().length(3) }),
-});
-
-export type OrderStatus = z.infer<typeof orderStatusSchema>;
-export type PaymentSucceededEvent = z.infer<typeof paymentSucceededEventSchema>;
+export * from "./events/envelope";
+export * from "./events/identity";
+export * from "./events/provider";
+export * from "./events/catalog";
+export * from "./events/order";
+export * from "./events/payment";
+export * from "./events/review";
+export * from "./events/registry";

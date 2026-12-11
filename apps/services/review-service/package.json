@@ -1,0 +1,31 @@
+{
+  "name": "@jasakita/review-service",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/generated/client','dist/generated/client',{recursive:true})\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "db:generate": "node ../../../scripts/run-prisma.mjs generate prisma/schema.prisma",
+    "db:migrate": "node ../../../scripts/run-prisma.mjs migrate prisma/schema.prisma",
+    "db:deploy": "node ../../../scripts/run-prisma.mjs deploy prisma/schema.prisma"
+  },
+  "dependencies": {
+    "@jasakita/contracts": "workspace:*",
+    "@jasakita/observability": "workspace:*",
+    "@jasakita/service-kit": "workspace:*",
+    "@prisma/client": "^6.19.0",
+    "amqplib": "^0.10.5",
+    "fastify": "^5.6.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/node": "^24.0.0",
+    "prisma": "^6.19.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^2.1.9"
+  }
+}
