@@ -399,6 +399,9 @@ importers:
         specifier: ^3.25.76
         version: 3.25.76
     devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.4
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

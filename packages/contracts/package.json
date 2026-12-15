@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "@jasakita/contracts",
   "version": "0.1.0",
   "private": true,
@@ -22,7 +22,9 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@types/node": "^24.0.0",
     "typescript": "^5.9.0",
     "vitest": "^2.1.9"
   }
 }
+
