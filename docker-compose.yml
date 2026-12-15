@@ -113,6 +113,7 @@ services:
       PORT: 4000
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       AUTH_SERVICE_URL: http://auth-service:4101
       PROVIDER_SERVICE_URL: http://provider-service:4102
       CATALOG_SERVICE_URL: http://catalog-service:4103
@@ -159,6 +160,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4101
       AUTH_DATABASE_URL: postgresql://jasakita_auth:${AUTH_DB_PASSWORD:-auth_local_password}@postgres:5432/jasakita_auth
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -186,6 +188,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4102
       PROVIDER_DATABASE_URL: postgresql://jasakita_provider:${PROVIDER_DB_PASSWORD:-provider_local_password}@postgres:5432/jasakita_provider
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -213,6 +216,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4103
       CATALOG_DATABASE_URL: postgresql://jasakita_catalog:${CATALOG_DB_PASSWORD:-catalog_local_password}@postgres:5432/jasakita_catalog
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -243,6 +247,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4104
       ORDER_DATABASE_URL: postgresql://jasakita_order:${ORDER_DB_PASSWORD:-order_local_password}@postgres:5432/jasakita_order
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -276,6 +281,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4105
       PAYMENT_DATABASE_URL: postgresql://jasakita_payment:${PAYMENT_DB_PASSWORD:-payment_local_password}@postgres:5432/jasakita_payment
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -305,6 +311,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4106
       SEARCH_DATABASE_URL: postgresql://jasakita_search:${SEARCH_DB_PASSWORD:-search_local_password}@postgres:5432/jasakita_search
       MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
@@ -330,6 +337,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4107
       NOTIFICATION_DATABASE_URL: postgresql://jasakita_notification:${NOTIFICATION_DB_PASSWORD:-notification_local_password}@postgres:5432/jasakita_notification
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
@@ -356,6 +364,7 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PORT: 4108
       REVIEW_DATABASE_URL: postgresql://jasakita_review:${REVIEW_DB_PASSWORD:-review_local_password}@postgres:5432/jasakita_review
       JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}

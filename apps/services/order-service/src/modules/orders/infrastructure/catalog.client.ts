@@ -1,4 +1,4 @@
-import { fetchJson, UpstreamError } from "@jasakita/service-kit";
+import { type CircuitBreaker, fetchJson, UpstreamError } from "@jasakita/service-kit";
 
 export type CatalogService = {
   id: string;
@@ -12,13 +12,16 @@ export type CatalogService = {
 };
 
 export class CatalogClient {
-  constructor(private readonly baseUrl: string) {}
+  constructor(
+    private readonly baseUrl: string,
+    private readonly breaker?: CircuitBreaker,
+  ) {}
 
   async getService(serviceId: string, requestId?: string): Promise<CatalogService> {
     try {
       const response = await fetchJson<{ data: CatalogService }>(
         `${this.baseUrl}/services/${serviceId}`,
-        { requestId },
+        { requestId, breaker: this.breaker },
       );
       return response.data;
     } catch (error) {

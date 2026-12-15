@@ -1,4 +1,4 @@
-import "./env";
+import "./tracing";
 import Fastify from "fastify";
 import { Prisma, PrismaClient, VerificationStatus } from "./generated/client";
 import { env } from "./env";
@@ -7,7 +7,15 @@ import {
   createEventEnvelope,
   type AuthenticatedRequest,
 } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  registerMetrics,
+  shutdownTracing,
+} from "@jasakita/observability";
 import { RabbitBroker } from "@jasakita/service-kit";
 import { OutboxPublisher } from "@jasakita/service-kit";
 import { registerReviewCreatedConsumer } from "./modules/provider/infrastructure/review-created.consumer";
@@ -18,10 +26,17 @@ const app = Fastify({
   genReqId: createRequestId,
   bodyLimit: 1_048_576,
 });
-const prisma = new PrismaClient();
-const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
-const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
 const service = "provider-service";
+const metrics = createMetrics({ serviceName: service });
+registerMetrics(app, metrics);
+const prisma = new PrismaClient();
+const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
+const outbox = new OutboxPublisher(
+  prisma,
+  broker,
+  env.OUTBOX_POLL_INTERVAL_MS,
+  outboxMetrics(metrics),
+);
 const error = (code: string, message: string) => ({
   data: null,
   error: { code, message },
@@ -282,6 +297,7 @@ async function main() {
     await broker.close();
     await app.close();
     await prisma.$disconnect();
+    await shutdownTracing();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

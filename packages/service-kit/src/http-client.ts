@@ -1,3 +1,5 @@
+import { CircuitBreaker, CircuitOpenError } from "./circuit-breaker";
+
 export type FetchJsonOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   headers?: Record<string, string>;
@@ -5,6 +7,11 @@ export type FetchJsonOptions = {
   timeoutMs?: number;
   retries?: number;
   requestId?: string;
+  /**
+   * Optional circuit breaker. The breaker wraps the whole retry sequence so a
+   * single unavailable upstream is counted once, not once per retry.
+   */
+  breaker?: CircuitBreaker;
 };
 
 export class UpstreamError extends Error {
@@ -29,13 +36,12 @@ function parseBody(text: string): unknown {
   }
 }
 
-/**
- * Small JSON HTTP client for service-to-service calls. Every call has a
- * timeout, retries are bounded and only safe/idempotent requests are retried by
- * default, and both network failures and 5xx/429 responses use exponential
- * backoff with jitter.
- */
-export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
+function isFailure(error: unknown): boolean {
+  if (error instanceof UpstreamError) return error.status >= 500 || error.status === 429;
+  return true;
+}
+
+async function fetchJsonWithRetry<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
   const {
     method = "GET",
     headers = {},
@@ -85,4 +91,27 @@ export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}):
 
   if (lastError instanceof UpstreamError) throw lastError;
   throw new UpstreamError(502, "UPSTREAM_UNAVAILABLE", "Service upstream tidak tersedia");
+}
+
+/**
+ * Small JSON HTTP client for service-to-service calls. Every call has a
+ * timeout, retries are bounded and only safe/idempotent requests are retried by
+ * default, and both network failures and 5xx/429 responses use exponential
+ * backoff with jitter.
+ *
+ * Pass a shared `breaker` to protect a specific upstream from cascading
+ * failures. Rejections surface as `UpstreamError` with status 503 and code
+ * `CIRCUIT_OPEN`.
+ */
+export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
+  if (!options.breaker) return fetchJsonWithRetry<T>(url, options);
+
+  try {
+    return await options.breaker.execute(() => fetchJsonWithRetry<T>(url, options), isFailure);
+  } catch (error) {
+    if (error instanceof CircuitOpenError) {
+      throw new UpstreamError(503, "CIRCUIT_OPEN", error.message);
+    }
+    throw error;
+  }
 }

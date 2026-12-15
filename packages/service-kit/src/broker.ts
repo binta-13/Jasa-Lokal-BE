@@ -26,6 +26,10 @@ export type ConsumeOptions = {
   maxRetries?: number;
 };
 
+export type BrokerMetrics = {
+  onConsumed(eventType: string, result: "processed" | "failed" | "dlq"): void;
+};
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -46,8 +50,14 @@ export class RabbitBroker {
   private closing = false;
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly consumerTags = new Map<string, string>();
+  private readonly metrics?: BrokerMetrics;
 
-  constructor(private readonly url: string) {}
+  constructor(
+    private readonly url: string,
+    options: { metrics?: BrokerMetrics } = {},
+  ) {
+    this.metrics = options.metrics;
+  }
 
   async connect(): Promise<void> {
     if (this.connection && this.publishChannel && this.consumeChannel) return;
@@ -210,16 +220,21 @@ export class RabbitBroker {
     subscription: Subscription,
     message: ConsumeMessage,
   ): Promise<void> {
+    let eventType = message.properties.type ?? "unknown";
     try {
       const event = JSON.parse(message.content.toString("utf8"));
+      const fromPayload = (event as { eventType?: unknown } | null)?.eventType;
+      if (typeof fromPayload === "string" && fromPayload.length > 0) eventType = fromPayload;
       await subscription.handler(event, message);
     } catch {
-      await this.retryOrDeadLetter(channel, subscription, message);
+      this.metrics?.onConsumed(eventType, "failed");
+      await this.retryOrDeadLetter(channel, subscription, message, eventType);
       return;
     }
 
     try {
       channel.ack(message);
+      this.metrics?.onConsumed(eventType, "processed");
     } catch {
       // Channel closed while handling; message will be redelivered.
     }
@@ -229,6 +244,7 @@ export class RabbitBroker {
     channel: Channel,
     subscription: Subscription,
     message: ConsumeMessage,
+    eventType: string,
   ): Promise<void> {
     const headers = message.properties.headers ?? {};
     const attempts = Number(headers["x-retry-count"] ?? 0);
@@ -236,6 +252,7 @@ export class RabbitBroker {
 
     if (!Number.isFinite(attempts) || attempts >= maxRetries || !this.publishChannel) {
       channel.nack(message, false, false);
+      this.metrics?.onConsumed(eventType, "dlq");
       return;
     }
 
@@ -268,6 +285,7 @@ export class RabbitBroker {
       channel.ack(message);
     } catch {
       channel.nack(message, false, false);
+      this.metrics?.onConsumed(eventType, "dlq");
     }
   }
 

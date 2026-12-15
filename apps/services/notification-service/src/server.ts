@@ -1,5 +1,7 @@
+import "./tracing";
 import { buildApp } from "./app";
 import { env } from "./env";
+import { shutdownTracing } from "@jasakita/observability";
 import { registerNotificationConsumers } from "./modules/notifications/infrastructure/notification.consumer";
 
 async function main() {
@@ -20,6 +22,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "Shutting down notification-service");
     await app.close();
+    await shutdownTracing();
     process.exit(0);
   };
 

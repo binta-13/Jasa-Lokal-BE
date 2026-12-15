@@ -9,7 +9,8 @@
     "test": "vitest run",
     "db:generate": "node ../../../scripts/run-prisma.mjs generate prisma/schema.prisma",
     "db:migrate": "node ../../../scripts/run-prisma.mjs migrate prisma/schema.prisma",
-    "db:deploy": "node ../../../scripts/run-prisma.mjs deploy prisma/schema.prisma"
+    "db:deploy": "node ../../../scripts/run-prisma.mjs deploy prisma/schema.prisma",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@jasakita/contracts": "workspace:*",

@@ -5,7 +5,14 @@ import { PrismaClient } from "./generated/client";
 import { env } from "./env";
 import { createAuthGuard } from "@jasakita/service-kit";
 import { RabbitBroker } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  registerMetrics,
+} from "@jasakita/observability";
 import { OutboxPublisher } from "@jasakita/service-kit";
 import { CreateReviewUseCase } from "./modules/reviews/application/create-review.usecase";
 import { GetReviewUseCase } from "./modules/reviews/application/get-review.usecase";
@@ -36,8 +43,11 @@ export async function buildApp() {
     bodyLimit: 1_048_576,
   });
 
+  const metrics = createMetrics({ serviceName: "review-service" });
+  registerMetrics(app, metrics);
+
   const prisma = new PrismaClient();
-  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
+  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
   const reviews = new PrismaReviewRepository(prisma);
 
   const controller = new ReviewController(
@@ -48,7 +58,12 @@ export async function buildApp() {
   const registerOrderCompleted = new RegisterOrderCompletedUseCase(reviews);
 
   const authGuard = createAuthGuard(env.JWT_SECRET);
-  const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
+  const outbox = new OutboxPublisher(
+    prisma,
+    broker,
+    env.OUTBOX_POLL_INTERVAL_MS,
+    outboxMetrics(metrics),
+  );
 
   app.get("/health", async () => ({
     data: { status: "ok", service: "review-service" },

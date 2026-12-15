@@ -22,6 +22,11 @@ export type OutboxStore = {
   };
 };
 
+export type OutboxMetrics = {
+  onPublished(eventType: string): void;
+  onPublishFailed(eventType: string): void;
+};
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 1000) : "unknown error";
 }
@@ -40,6 +45,7 @@ export class OutboxPublisher {
     private readonly store: OutboxStore,
     private readonly broker: RabbitBroker,
     private readonly intervalMs: number,
+    private readonly metrics?: OutboxMetrics,
   ) {}
 
   start(): void {
@@ -76,6 +82,7 @@ export class OutboxPublisher {
               lastError: null,
             },
           });
+          this.metrics?.onPublished(event.eventType);
         } catch (error) {
           await this.store.outboxEvent.update({
             where: { id: event.id },
@@ -84,6 +91,7 @@ export class OutboxPublisher {
               lastError: errorMessage(error),
             },
           });
+          this.metrics?.onPublishFailed(event.eventType);
         }
       }
     } finally {

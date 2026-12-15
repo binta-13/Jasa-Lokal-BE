@@ -1,15 +1,25 @@
-import "./env";
+import "./tracing";
 import Fastify, { type FastifyRequest } from "fastify";
 import { Prisma, PrismaClient, PriceType } from "./generated/client";
 import { env } from "./env";
 import { createEventEnvelope } from "@jasakita/service-kit";
 import {
   createAuthGuard,
+  CircuitBreaker,
   fetchJson,
   UpstreamError,
   type AuthenticatedRequest,
 } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  recordCircuitState,
+  registerMetrics,
+  shutdownTracing,
+} from "@jasakita/observability";
 import { RabbitBroker } from "@jasakita/service-kit";
 import { OutboxPublisher } from "@jasakita/service-kit";
 
@@ -19,10 +29,22 @@ const app = Fastify({
   genReqId: createRequestId,
   bodyLimit: 1_048_576,
 });
-const prisma = new PrismaClient();
-const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
-const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
 const serviceName = "catalog-service";
+const metrics = createMetrics({ serviceName });
+registerMetrics(app, metrics);
+const prisma = new PrismaClient();
+const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
+const outbox = new OutboxPublisher(
+  prisma,
+  broker,
+  env.OUTBOX_POLL_INTERVAL_MS,
+  outboxMetrics(metrics),
+);
+const providerBreaker = new CircuitBreaker({
+  name: "provider-service",
+  cooldownMs: 15_000,
+  onStateChange: (name, state) => recordCircuitState(metrics, name, state),
+});
 const error = (code: string, message: string) => ({
   data: null,
   error: { code, message },
@@ -35,7 +57,7 @@ async function getMyProvider(request: FastifyRequest) {
   try {
     const response = await fetchJson<{ data: { id: string; verificationStatus: string } }>(
       `${env.PROVIDER_SERVICE_URL}/me`,
-      { headers: { authorization }, requestId: request.id },
+      { headers: { authorization }, requestId: request.id, breaker: providerBreaker },
     );
     return response.data;
   } catch (err) {
@@ -302,6 +324,7 @@ async function main() {
     await broker.close();
     await app.close();
     await prisma.$disconnect();
+    await shutdownTracing();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

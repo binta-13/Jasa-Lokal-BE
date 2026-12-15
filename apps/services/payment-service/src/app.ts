@@ -5,7 +5,14 @@ import { PrismaClient } from "./generated/client";
 import { env } from "./env";
 import { createAuthGuard } from "@jasakita/service-kit";
 import { RabbitBroker } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  registerMetrics,
+} from "@jasakita/observability";
 import { OutboxPublisher } from "@jasakita/service-kit";
 import { CreatePaymentFromOrderUseCase } from "./modules/payments/application/create-payment-from-order.usecase";
 import { GetPaymentUseCase } from "./modules/payments/application/get-payment.usecase";
@@ -44,8 +51,11 @@ export async function buildApp() {
     }
   });
 
+  const metrics = createMetrics({ serviceName: "payment-service" });
+  registerMetrics(app, metrics);
+
   const prisma = new PrismaClient();
-  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
+  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
   const payments = new PrismaPaymentRepository(prisma);
   const createFromOrder = new CreatePaymentFromOrderUseCase(payments, env.PAYMENT_PROVIDER);
   const processWebhook = new ProcessWebhookUseCase(payments);
@@ -53,7 +63,12 @@ export async function buildApp() {
 
   const controller = new PaymentController(getPayment, processWebhook, env.PAYMENT_WEBHOOK_SECRET);
   const authGuard = createAuthGuard(env.JWT_SECRET);
-  const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
+  const outbox = new OutboxPublisher(
+    prisma,
+    broker,
+    env.OUTBOX_POLL_INTERVAL_MS,
+    outboxMetrics(metrics),
+  );
 
   app.get("/health", async () => ({
     data: { status: "ok", service: "payment-service" },

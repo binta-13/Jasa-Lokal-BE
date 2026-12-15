@@ -5,7 +5,13 @@ import { PrismaClient } from "./generated/client";
 import { env } from "./env";
 import { createAuthGuard } from "@jasakita/service-kit";
 import { RabbitBroker } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  registerMetrics,
+} from "@jasakita/observability";
 import {
   CreateNotificationFromEventUseCase,
   ListNotificationsUseCase,
@@ -29,8 +35,11 @@ export async function buildApp() {
     bodyLimit: 1_048_576,
   });
 
+  const metrics = createMetrics({ serviceName: "notification-service" });
+  registerMetrics(app, metrics);
+
   const prisma = new PrismaClient();
-  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
+  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
   const notifications = new PrismaNotificationRepository(prisma);
 
   const controller = new NotificationController(

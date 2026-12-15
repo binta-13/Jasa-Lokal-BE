@@ -1,5 +1,7 @@
+import "./tracing";
 import { buildApp } from "./app";
 import { env } from "./env";
+import { shutdownTracing } from "@jasakita/observability";
 import { registerOrderCompletedConsumer } from "./modules/reviews/infrastructure/order-completed.consumer";
 
 async function main() {
@@ -22,6 +24,7 @@ async function main() {
     app.log.info({ signal }, "Shutting down review-service");
     outbox.stop();
     await app.close();
+    await shutdownTracing();
     process.exit(0);
   };
 

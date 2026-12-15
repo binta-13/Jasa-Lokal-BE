@@ -1,0 +1,4 @@
+import "./env";
+import { startTracing } from "@jasakita/observability";
+
+startTracing("payment-service");

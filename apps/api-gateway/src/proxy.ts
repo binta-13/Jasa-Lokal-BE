@@ -1,8 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { CircuitBreaker } from "@jasakita/service-kit";
 
 type ProxyOptions = {
   prefix: string;
   upstream: string;
+  timeoutMs?: number;
+  breaker?: CircuitBreaker;
 };
 
 const allowedRequestHeaders = [
@@ -39,13 +42,29 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
       : JSON.stringify(request.body ?? {})
     : undefined;
 
+  const permit = options.breaker?.tryAcquire();
+  if (permit && !permit.allowed) {
+    reply.header("retry-after", String(Math.max(1, Math.ceil(permit.retryAfterMs / 1000))));
+    return reply.code(503).send({
+      data: null,
+      error: {
+        code: "CIRCUIT_OPEN",
+        message: `Service ${options.prefix} sedang tidak tersedia`,
+      },
+      meta: { requestId: request.id },
+    });
+  }
+
   try {
     const response = await fetch(target, {
       method: request.method,
       headers: forwardedHeaders(request),
       body,
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
     });
+
+    if (response.status >= 500 || response.status === 429) options.breaker?.recordFailure();
+    else options.breaker?.recordSuccess();
 
     const contentType = response.headers.get("content-type");
     if (contentType) reply.header("content-type", contentType);
@@ -56,6 +75,8 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
     const text = await response.text();
     return reply.code(response.status).send(text || undefined);
   } catch (error) {
+    options.breaker?.recordFailure();
+
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";
     request.log.error({ err: error, target }, "Gateway upstream request failed");
     return reply.code(timedOut ? 504 : 502).send({

@@ -4,9 +4,18 @@ import { ZodError } from "zod";
 import { PrismaClient } from "./generated/client";
 import { env } from "./env";
 import { createAuthGuard } from "@jasakita/service-kit";
+import { CircuitBreaker } from "@jasakita/service-kit";
 import { RabbitBroker } from "@jasakita/service-kit";
 import { UpstreamError } from "@jasakita/service-kit";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  recordCircuitState,
+  registerMetrics,
+} from "@jasakita/observability";
 import { OutboxPublisher } from "@jasakita/service-kit";
 import { CreateOrderUseCase } from "./modules/orders/application/create-order.usecase";
 import { GetOrderUseCase } from "./modules/orders/application/get-order.usecase";
@@ -41,11 +50,28 @@ export async function buildApp() {
     bodyLimit: 1_048_576,
   });
 
+  const metrics = createMetrics({ serviceName: "order-service" });
+  registerMetrics(app, metrics);
+
   const prisma = new PrismaClient();
-  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
+  const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
   const orders = new PrismaOrderRepository(prisma);
-  const catalog = new CatalogClient(env.CATALOG_SERVICE_URL);
-  const providers = new ProviderClient(env.PROVIDER_SERVICE_URL);
+  const catalog = new CatalogClient(
+    env.CATALOG_SERVICE_URL,
+    new CircuitBreaker({
+      name: "catalog-service",
+      cooldownMs: 15_000,
+      onStateChange: (name, state) => recordCircuitState(metrics, name, state),
+    }),
+  );
+  const providers = new ProviderClient(
+    env.PROVIDER_SERVICE_URL,
+    new CircuitBreaker({
+      name: "provider-service",
+      cooldownMs: 15_000,
+      onStateChange: (name, state) => recordCircuitState(metrics, name, state),
+    }),
+  );
 
   const controller = new OrderController(
     new CreateOrderUseCase(orders, catalog, providers),
@@ -55,7 +81,12 @@ export async function buildApp() {
   );
 
   const authGuard = createAuthGuard(env.JWT_SECRET);
-  const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
+  const outbox = new OutboxPublisher(
+    prisma,
+    broker,
+    env.OUTBOX_POLL_INTERVAL_MS,
+    outboxMetrics(metrics),
+  );
 
   app.get("/health", async () => ({
     data: { status: "ok", service: "order-service" },

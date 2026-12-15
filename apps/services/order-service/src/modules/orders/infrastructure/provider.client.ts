@@ -1,4 +1,4 @@
-import { fetchJson, UpstreamError } from "@jasakita/service-kit";
+import { type CircuitBreaker, fetchJson, UpstreamError } from "@jasakita/service-kit";
 
 export type ProviderProfile = {
   id: string;
@@ -8,13 +8,17 @@ export type ProviderProfile = {
 };
 
 export class ProviderClient {
-  constructor(private readonly baseUrl: string) {}
+  constructor(
+    private readonly baseUrl: string,
+    private readonly breaker?: CircuitBreaker,
+  ) {}
 
   async getMine(authorization: string, requestId?: string): Promise<ProviderProfile | null> {
     try {
       const response = await fetchJson<{ data: ProviderProfile }>(`${this.baseUrl}/me`, {
         headers: { authorization },
         requestId,
+        breaker: this.breaker,
       });
       return response.data;
     } catch (error) {
@@ -27,6 +31,7 @@ export class ProviderClient {
     try {
       const response = await fetchJson<{ data: ProviderProfile }>(`${this.baseUrl}/${providerId}`, {
         requestId,
+        breaker: this.breaker,
       });
       return response.data;
     } catch (error) {

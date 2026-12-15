@@ -1,3 +1,4 @@
+import "./tracing";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { ZodError } from "zod";
@@ -19,7 +20,15 @@ import {
   type AuthenticatedRequest,
 } from "@jasakita/service-kit";
 import { createRefreshToken, hashRefreshToken } from "./auth/tokens";
-import { createRequestId, loggerOptions } from "@jasakita/observability";
+import {
+  brokerMetrics,
+  createMetrics,
+  createRequestId,
+  loggerOptions,
+  outboxMetrics,
+  registerMetrics,
+  shutdownTracing,
+} from "@jasakita/observability";
 
 const app = Fastify({
   logger: loggerOptions,
@@ -28,9 +37,17 @@ const app = Fastify({
   bodyLimit: 1_048_576,
 });
 
+const metrics = createMetrics({ serviceName: "auth-service" });
+registerMetrics(app, metrics);
+
 const prisma = new PrismaClient();
-const broker = new RabbitBroker(env.MESSAGE_BROKER_URL);
-const outbox = new OutboxPublisher(prisma, broker, env.OUTBOX_POLL_INTERVAL_MS);
+const broker = new RabbitBroker(env.MESSAGE_BROKER_URL, { metrics: brokerMetrics(metrics) });
+const outbox = new OutboxPublisher(
+  prisma,
+  broker,
+  env.OUTBOX_POLL_INTERVAL_MS,
+  outboxMetrics(metrics),
+);
 
 const errorBody = (requestId: string, code: string, message: string, details?: unknown) => ({
   data: null,
@@ -307,6 +324,7 @@ async function main() {
     await broker.close();
     await app.close();
     await prisma.$disconnect();
+    await shutdownTracing();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));
