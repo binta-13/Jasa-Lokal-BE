@@ -1,0 +1,399 @@
+﻿# Local/development compose stack.
+#
+# Production credentials, TLS and secret management are handled by the
+# deployment platform. Values here are local-only defaults.
+#
+# Network separation:
+#   public  -> only the API gateway is reachable from the host.
+#   app     -> gateway <-> domain services, internal only.
+#   data    -> domain services <-> postgres/rabbitmq/redis/minio.
+# Infrastructure ports are bound to 127.0.0.1 for developer convenience and
+# are never exposed publicly.
+services:
+  migrations:
+    build:
+      context: .
+      dockerfile: infra/migrations/Dockerfile
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      AUTH_DATABASE_URL: postgresql://jasakita_auth:${AUTH_DB_PASSWORD:-auth_local_password}@postgres:5432/jasakita_auth
+      PROVIDER_DATABASE_URL: postgresql://jasakita_provider:${PROVIDER_DB_PASSWORD:-provider_local_password}@postgres:5432/jasakita_provider
+      CATALOG_DATABASE_URL: postgresql://jasakita_catalog:${CATALOG_DB_PASSWORD:-catalog_local_password}@postgres:5432/jasakita_catalog
+      ORDER_DATABASE_URL: postgresql://jasakita_order:${ORDER_DB_PASSWORD:-order_local_password}@postgres:5432/jasakita_order
+      PAYMENT_DATABASE_URL: postgresql://jasakita_payment:${PAYMENT_DB_PASSWORD:-payment_local_password}@postgres:5432/jasakita_payment
+      SEARCH_DATABASE_URL: postgresql://jasakita_search:${SEARCH_DB_PASSWORD:-search_local_password}@postgres:5432/jasakita_search
+      NOTIFICATION_DATABASE_URL: postgresql://jasakita_notification:${NOTIFICATION_DB_PASSWORD:-notification_local_password}@postgres:5432/jasakita_notification
+      REVIEW_DATABASE_URL: postgresql://jasakita_review:${REVIEW_DB_PASSWORD:-review_local_password}@postgres:5432/jasakita_review
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jasakita
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-jasakita}
+      POSTGRES_DB: jasakita
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - jasakita-postgres:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jasakita -d jasakita"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - jasakita-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-jasakita}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-jasakita}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - jasakita-rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks:
+      - data
+
+  # MinIO removed its community images from Docker Hub in 2025, so the local
+  # stack pins a community rebuild of the last published release. Override with
+  # MINIO_IMAGE when using a mirrored registry or a managed S3 provider.
+  minio:
+    image: ${MINIO_IMAGE:-coollabsio/minio:RELEASE.2025-10-15T17-29-55Z}
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio12345}
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - jasakita-minio:/data
+    networks:
+      - data
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: apps/api-gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      AUTH_SERVICE_URL: http://auth-service:4101
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+      ORDER_SERVICE_URL: http://order-service:4104
+      PAYMENT_SERVICE_URL: http://payment-service:4105
+      SEARCH_SERVICE_URL: http://search-service:4106
+      NOTIFICATION_SERVICE_URL: http://notification-service:4107
+      REVIEW_SERVICE_URL: http://review-service:4108
+      RATE_LIMIT_WINDOW_MS: 60000
+      RATE_LIMIT_MAX: 120
+    ports:
+      - "4000:4000"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      search-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      review-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4000/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - public
+      - app
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: apps/services/auth-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4101
+      AUTH_DATABASE_URL: postgresql://jasakita_auth:${AUTH_DB_PASSWORD:-auth_local_password}@postgres:5432/jasakita_auth
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4101/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  provider-service:
+    build:
+      context: .
+      dockerfile: apps/services/provider-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4102
+      PROVIDER_DATABASE_URL: postgresql://jasakita_provider:${PROVIDER_DB_PASSWORD:-provider_local_password}@postgres:5432/jasakita_provider
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4102/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: apps/services/catalog-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4103
+      CATALOG_DATABASE_URL: postgresql://jasakita_catalog:${CATALOG_DB_PASSWORD:-catalog_local_password}@postgres:5432/jasakita_catalog
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4103/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  order-service:
+    build:
+      context: .
+      dockerfile: apps/services/order-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4104
+      ORDER_DATABASE_URL: postgresql://jasakita_order:${ORDER_DB_PASSWORD:-order_local_password}@postgres:5432/jasakita_order
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4104/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: apps/services/payment-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4105
+      PAYMENT_DATABASE_URL: postgresql://jasakita_payment:${PAYMENT_DB_PASSWORD:-payment_local_password}@postgres:5432/jasakita_payment
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-local-webhook-secret}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4105/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  search-service:
+    build:
+      context: .
+      dockerfile: apps/services/search-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4106
+      SEARCH_DATABASE_URL: postgresql://jasakita_search:${SEARCH_DB_PASSWORD:-search_local_password}@postgres:5432/jasakita_search
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4106/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: apps/services/notification-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4107
+      NOTIFICATION_DATABASE_URL: postgresql://jasakita_notification:${NOTIFICATION_DB_PASSWORD:-notification_local_password}@postgres:5432/jasakita_notification
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4107/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  review-service:
+    build:
+      context: .
+      dockerfile: apps/services/review-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PORT: 4108
+      REVIEW_DATABASE_URL: postgresql://jasakita_review:${REVIEW_DB_PASSWORD:-review_local_password}@postgres:5432/jasakita_review
+      JWT_SECRET: ${JWT_SECRET:-change-this-development-secret}
+      MESSAGE_BROKER_URL: amqp://${RABBITMQ_USER:-jasakita}:${RABBITMQ_PASSWORD:-jasakita}@rabbitmq:5672
+      OUTBOX_POLL_INTERVAL_MS: 2000
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4108/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+networks:
+  public:
+  app:
+    internal: true
+  data:
+
+volumes:
+  jasakita-postgres:
+  jasakita-redis:
+  jasakita-rabbitmq:
+  jasakita-minio:
+
+
