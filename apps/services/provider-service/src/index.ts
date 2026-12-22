@@ -54,7 +54,7 @@ const toCategoryRefs = (rows: { categoryId: string; categoryName: string; catego
 
 async function fetchCatalogCategories(requestId: string): Promise<CategoryRef[] | null> {
   try {
-    const response = await fetch(\\/categories\, { headers: { "x-request-id": requestId }, signal: AbortSignal.timeout(2000) });
+    const response = await fetch(`${catalogServiceUrl}/categories`, { headers: { "x-request-id": requestId }, signal: AbortSignal.timeout(2000) });
     if (!response.ok) return null;
     const body = (await response.json()) as { data: CategoryRef[] };
     return body.data;
@@ -66,7 +66,7 @@ async function fetchCatalogCategories(requestId: string): Promise<CategoryRef[] 
 app.get("/health", async () => ({ data: { status: "ok", service }, error: null, meta: {} }));
 app.get("/ready", async (_request, reply) => {
   try {
-    await prisma.\\SELECT 1\;
+    await prisma.$queryRaw`SELECT 1`;
     return { data: { status: "ready", service }, error: null, meta: {} };
   } catch {
     return reply.code(503).send(error("DATABASE_UNAVAILABLE", "Database belum siap"));
@@ -129,7 +129,7 @@ app.put<{ Body: { categoryIds: string[] } }>("/me/categories", { preHandler: aut
     return reply.code(400).send(error("VALIDATION_ERROR", "categoryIds wajib berupa array UUID"));
   }
   const uniqueIds = [...new Set(categoryIds.map((id) => id.toLowerCase()))];
-  if (uniqueIds.length > MAX_CATEGORIES) return reply.code(400).send(error("VALIDATION_ERROR", \Maksimal \ kategori\));
+  if (uniqueIds.length > MAX_CATEGORIES) return reply.code(400).send(error("VALIDATION_ERROR", `Maksimal ${MAX_CATEGORIES} kategori`));
 
   let selected: CategoryRef[] = [];
   if (uniqueIds.length) {
@@ -141,7 +141,7 @@ app.put<{ Body: { categoryIds: string[] } }>("/me/categories", { preHandler: aut
     selected = uniqueIds.map((id) => byId.get(id)!);
   }
 
-  await prisma.\([
+  await prisma.$transaction([
     prisma.providerCategory.deleteMany({ where: { providerId: profile.id } }),
     prisma.providerCategory.createMany({ data: selected.map((category) => ({ providerId: profile.id, categoryId: category.id, categoryName: category.name, categorySlug: category.slug })) }),
   ]);
@@ -233,7 +233,7 @@ app.get<{ Querystring: { city?: string; q?: string; category?: string; categoryI
   const orderBy = sort === "newest"
     ? [{ createdAt: "desc" as const }]
     : [{ ratingAvg: "desc" as const }, { ratingCount: "desc" as const }, { createdAt: "desc" as const }];
-  const [items, total] = await prisma.\([
+  const [items, total] = await prisma.$transaction([
     prisma.providerProfile.findMany({ where, orderBy, select: publicProviderFields, skip: (page - 1) * limit, take: limit }),
     prisma.providerProfile.count({ where }),
   ]);
@@ -271,7 +271,7 @@ app.patch<{ Params: { id: string }; Body: { status: "VERIFIED" | "REJECTED"; rea
     if (!profile)
       return reply.code(404).send(error("PROVIDER_NOT_FOUND", "Provider tidak ditemukan"));
 
-    const updated = await prisma.\(async (tx) => {
+    const updated = await prisma.$transaction(async (tx) => {
       const next = await tx.providerProfile.update({
         where: { id: profile.id },
         data: { verificationStatus: body.status },
@@ -344,7 +344,7 @@ app.put<{ Body: { dayOfWeek: number; startTime: string; endTime: string }[] }>(
       )
     )
       return reply.code(400).send(error("VALIDATION_ERROR", "Jadwal availability tidak valid"));
-    await prisma.\([
+  await prisma.$transaction([
       prisma.availability.deleteMany({ where: { providerId: profile.id } }),
       prisma.availability.createMany({
         data: request.body.map((slot) => ({
@@ -384,7 +384,7 @@ async function main() {
     outbox.stop();
     await broker.close();
     await app.close();
-    await prisma.\();
+    await prisma.$disconnect();
     await shutdownTracing();
     process.exit(0);
   };

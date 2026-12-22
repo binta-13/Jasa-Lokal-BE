@@ -91,21 +91,13 @@ function sessionPayload(user: SessionUser) {
   return { user: publicUser(user), accessToken, expiresIn: env.ACCESS_TOKEN_TTL_SECONDS };
 }
 
-async function issueRefreshToken(userId: string) {
-  const refreshToken = createRefreshToken();
-  const tokenHash = hashRefreshToken(refreshToken);
-  const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
-  await prisma.refreshToken.create({ data: { userId, tokenHash, expiresAt } });
-  return refreshToken;
-}
-
 async function startSession(reply: import("fastify").FastifyReply, user: SessionUser, replaces?: string) {
   const refreshToken = createRefreshToken();
   const tokenHash = hashRefreshToken(refreshToken);
   const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 
   if (replaces) {
-    const rotated = await prisma.\(async (tx) => {
+    const rotated = await prisma.$transaction(async (tx) => {
       const revoked = await tx.refreshToken.updateMany({
         where: { id: replaces, revokedAt: null },
         data: { revokedAt: new Date() },
@@ -142,7 +134,7 @@ app.get("/health", async () => ({
 
 app.get("/ready", async (_request, reply) => {
   try {
-    await prisma.\\SELECT 1\;
+    await prisma.$queryRaw`SELECT 1`;
     return { data: { status: "ready", service: "auth-service" }, error: null, meta: {} };
   } catch {
     return reply
@@ -156,7 +148,7 @@ app.post("/register", async (request, reply) => {
     const body = registerRequestSchema.parse(request.body) as RegisterRequest;
     const normalizedEmail = body.email.trim().toLowerCase();
 
-    const result = await prisma.\(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       if (await tx.user.findUnique({ where: { email: normalizedEmail } })) {
         return { conflict: true as const };
       }
@@ -328,7 +320,7 @@ app.post("/logout", async (request, reply) => {
 const authGuardWithCookie: typeof authGuard = async (request, reply) => {
   const cookieToken = (request.cookies as Record<string, string | undefined>)[ACCESS_COOKIE];
   if (cookieToken && !request.headers.authorization) {
-    request.headers.authorization = \Bearer \\;
+    request.headers.authorization = `Bearer ${cookieToken}`;
   }
   return authGuard(request, reply);
 };
@@ -366,7 +358,7 @@ async function shutdown(signal: string) {
   outbox.stop();
   await app.close();
   await broker.close();
-  await prisma.\();
+  await prisma.$disconnect();
   await shutdownTracing();
   process.exit(0);
 }
@@ -382,6 +374,6 @@ async function start() {
 
 start().catch(async (error) => {
   app.log.error(error);
-  await prisma.\();
+  await prisma.$disconnect();
   process.exit(1);
 });
