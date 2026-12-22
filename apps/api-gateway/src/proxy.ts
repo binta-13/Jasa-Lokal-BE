@@ -14,6 +14,7 @@ const allowedRequestHeaders = [
   "accept",
   "x-request-id",
   "x-payment-signature",
+  "cookie",
 ] as const;
 
 function forwardedHeaders(request: FastifyRequest) {
@@ -32,14 +33,14 @@ function forwardedHeaders(request: FastifyRequest) {
 }
 
 async function forward(request: FastifyRequest, reply: FastifyReply, options: ProxyOptions) {
-  const suffix = request.url.replace(`/api/v1/${options.prefix}`, "") || "/";
-  const target = `${options.upstream.replace(/\/$/, "")}${suffix}`;
+  const rest = request.url.replace(\/api/v1/\\, "");
+  // \"/api/v1/provider?city=x\" -> \"/?city=x\" (root resource service, mis. daftar provider)
+  const suffix = rest.startsWith("/") ? rest : \/\\;
+  const target = \\\\;
   const hasBody = !["GET", "HEAD", "OPTIONS"].includes(request.method);
   const rawBody = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
-  const body: string | Buffer | undefined = hasBody
-    ? rawBody
-      ? rawBody
-      : JSON.stringify(request.body ?? {})
+  const body: string | Buffer | undefined = hasBody && request.body !== undefined
+    ? (rawBody ?? JSON.stringify(request.body ?? {}))
     : undefined;
 
   const permit = options.breaker?.tryAcquire();
@@ -49,7 +50,7 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
       data: null,
       error: {
         code: "CIRCUIT_OPEN",
-        message: `Service ${options.prefix} sedang tidak tersedia`,
+        message: \Service \ sedang tidak tersedia\,
       },
       meta: { requestId: request.id },
     });
@@ -72,6 +73,9 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
     const requestId = response.headers.get("x-request-id");
     if (requestId) reply.header("x-request-id", requestId);
 
+    const setCookies = response.headers.getSetCookie();
+    if (setCookies.length) reply.header("set-cookie", setCookies);
+
     const text = await response.text();
     return reply.code(response.status).send(text || undefined);
   } catch (error) {
@@ -91,6 +95,6 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
 }
 
 export function registerServiceProxy(app: FastifyInstance, options: ProxyOptions) {
-  app.all(`/api/v1/${options.prefix}`, (request, reply) => forward(request, reply, options));
-  app.all(`/api/v1/${options.prefix}/*`, (request, reply) => forward(request, reply, options));
+  app.all(\/api/v1/\\, (request, reply) => forward(request, reply, options));
+  app.all(\/api/v1/\/*\, (request, reply) => forward(request, reply, options));
 }

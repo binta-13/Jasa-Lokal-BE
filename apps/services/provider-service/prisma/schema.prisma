@@ -28,6 +28,7 @@ model ProviderProfile {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   availability       Availability[]
+  categories         ProviderCategory[]
 }
 
 model Availability {
@@ -63,4 +64,19 @@ model OutboxEvent {
   createdAt     DateTime  @default(now())
 
   @@index([publishedAt, createdAt])
+}
+
+// Relasi provider <-> kategori. Category dimiliki catalog-service (database terpisah), jadi tidak ada
+// foreign key: categoryId divalidasi ke catalog-service saat disimpan, nama & slug disimpan sebagai snapshot.
+model ProviderCategory {
+  providerId   String          @db.Uuid
+  categoryId   String          @db.Uuid
+  categoryName String
+  categorySlug String
+  createdAt    DateTime        @default(now())
+  provider     ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, categoryId])
+  @@index([categoryId])
+  @@index([categorySlug])
 }

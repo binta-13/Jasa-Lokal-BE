@@ -2,6 +2,7 @@ import "./tracing";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { ZodError } from "zod";
+import cookie from "@fastify/cookie";
 import {
   loginRequestSchema,
   refreshRequestSchema,
@@ -20,6 +21,7 @@ import {
   type AuthenticatedRequest,
 } from "@jasakita/service-kit";
 import { createRefreshToken, hashRefreshToken } from "./auth/tokens";
+import { ACCESS_COOKIE, REFRESH_COOKIE, clearAuthCookies, setAuthCookies } from "./auth/cookies";
 import {
   brokerMetrics,
   createMetrics,
@@ -36,6 +38,8 @@ const app = Fastify({
   genReqId: createRequestId,
   bodyLimit: 1_048_576,
 });
+
+app.register(cookie);
 
 const metrics = createMetrics({ serviceName: "auth-service" });
 registerMetrics(app, metrics);
@@ -57,16 +61,25 @@ const errorBody = (requestId: string, code: string, message: string, details?: u
 
 const authGuard = createAuthGuard(env.JWT_SECRET);
 
-function sessionPayload(
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    role: "USER" | "ADMIN";
-    avatarUrl: string | null;
-  },
-  refreshToken: string,
-) {
+type SessionUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: "USER" | "ADMIN";
+  avatarUrl: string | null;
+};
+
+function publicUser(user: SessionUser) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
+function sessionPayload(user: SessionUser) {
   const accessToken = signAccessToken(
     {
       sub: user.id,
@@ -75,18 +88,7 @@ function sessionPayload(
     },
     env.JWT_SECRET,
   );
-  return {
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      avatarUrl: user.avatarUrl,
-    },
-    accessToken,
-    refreshToken,
-    expiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
-  };
+  return { user: publicUser(user), accessToken, expiresIn: env.ACCESS_TOKEN_TTL_SECONDS };
 }
 
 async function issueRefreshToken(userId: string) {
@@ -97,14 +99,50 @@ async function issueRefreshToken(userId: string) {
   return refreshToken;
 }
 
+async function startSession(reply: import("fastify").FastifyReply, user: SessionUser, replaces?: string) {
+  const refreshToken = createRefreshToken();
+  const tokenHash = hashRefreshToken(refreshToken);
+  const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
+
+  if (replaces) {
+    const rotated = await prisma.\(async (tx) => {
+      const revoked = await tx.refreshToken.updateMany({
+        where: { id: replaces, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (revoked.count === 0) return false;
+      const next = await tx.refreshToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
+      await tx.refreshToken.update({ where: { id: replaces }, data: { replacedById: next.id } });
+      return true;
+    });
+    if (!rotated) return null;
+  } else {
+    await prisma.refreshToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
+  }
+
+  const payload = sessionPayload(user);
+  setAuthCookies(reply, {
+    accessToken: payload.accessToken,
+    accessTtl: env.ACCESS_TOKEN_TTL_SECONDS,
+    refreshToken,
+    refreshTtl: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60,
+  });
+  return payload;
+}
+
+function clearSession(reply: import("fastify").FastifyReply) {
+  clearAuthCookies(reply);
+}
+
 app.get("/health", async () => ({
   data: { status: "ok", service: "auth-service" },
   error: null,
   meta: {},
 }));
+
 app.get("/ready", async (_request, reply) => {
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    await prisma.\\SELECT 1\;
     return { data: { status: "ready", service: "auth-service" }, error: null, meta: {} };
   } catch {
     return reply
@@ -118,7 +156,7 @@ app.post("/register", async (request, reply) => {
     const body = registerRequestSchema.parse(request.body) as RegisterRequest;
     const normalizedEmail = body.email.trim().toLowerCase();
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await prisma.\(async (tx) => {
       if (await tx.user.findUnique({ where: { email: normalizedEmail } })) {
         return { conflict: true as const };
       }
@@ -131,11 +169,6 @@ app.post("/register", async (request, reply) => {
           passwordHash: await hashPassword(body.password),
         },
       });
-
-      const refreshToken = createRefreshToken();
-      const tokenHash = hashRefreshToken(refreshToken);
-      const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
-      await tx.refreshToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
 
       const event = createEventEnvelope({
         eventType: "identity.user-registered.v1",
@@ -159,7 +192,7 @@ app.post("/register", async (request, reply) => {
         },
       });
 
-      return { conflict: false as const, user, refreshToken };
+      return { conflict: false as const, user };
     });
 
     if (result.conflict) {
@@ -168,8 +201,13 @@ app.post("/register", async (request, reply) => {
         .send(errorBody(request.id, "EMAIL_ALREADY_REGISTERED", "Email sudah terdaftar"));
     }
 
+    const payload = await startSession(reply, result.user);
+    if (!payload) {
+      return reply.code(500).send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
+    }
+
     return reply.code(201).send({
-      data: sessionPayload(result.user, result.refreshToken),
+      data: { user: payload.user, expiresIn: payload.expiresIn },
       error: null,
       meta: { requestId: request.id },
     });
@@ -198,9 +236,12 @@ app.post("/login", async (request, reply) => {
         .send(errorBody(request.id, "INVALID_CREDENTIALS", "Email atau password salah"));
     }
 
-    const refreshToken = await issueRefreshToken(user.id);
+    const payload = await startSession(reply, user);
+    if (!payload) {
+      return reply.code(500).send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
+    }
     return reply.send({
-      data: sessionPayload(user, refreshToken),
+      data: { user: payload.user, expiresIn: payload.expiresIn },
       error: null,
       meta: { requestId: request.id },
     });
@@ -219,44 +260,42 @@ app.post("/login", async (request, reply) => {
 
 app.post("/refresh", async (request, reply) => {
   try {
-    const body = refreshRequestSchema.parse(request.body);
-    const tokenHash = hashRefreshToken(body.refreshToken);
+    const body = refreshRequestSchema.safeParse(request.body ?? {});
+    const presented = (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] || (body.success ? body.data.refreshToken : undefined);
+    if (!presented) {
+      clearSession(reply);
+      return reply.code(401).send(errorBody(request.id, "UNAUTHENTICATED", "Refresh token tidak valid"));
+    }
+
+    const tokenHash = hashRefreshToken(presented);
     const record = await prisma.refreshToken.findUnique({
       where: { tokenHash },
       include: { user: true },
     });
 
-    if (!record || record.revokedAt || record.expiresAt.getTime() <= Date.now()) {
-      return reply
-        .code(401)
-        .send(errorBody(request.id, "UNAUTHENTICATED", "Refresh token tidak valid"));
-    }
+    const reject = (code: string, message: string) => {
+      clearSession(reply);
+      return reply.code(401).send(errorBody(request.id, code, message));
+    };
 
-    const newRefreshToken = createRefreshToken();
-    const nextHash = hashRefreshToken(newRefreshToken);
-    const nextExpiry = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
-
-    const rotated = await prisma.$transaction(async (tx) => {
-      const revoked = await tx.refreshToken.updateMany({
-        where: { id: record.id, revokedAt: null },
+    if (!record) return reject("INVALID_REFRESH_TOKEN", "Sesi tidak valid, silakan login kembali");
+    if (record.revokedAt) {
+      await prisma.refreshToken.updateMany({
+        where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      if (revoked.count === 0) return false;
-
-      await tx.refreshToken.create({
-        data: { userId: record.userId, tokenHash: nextHash, expiresAt: nextExpiry },
-      });
-      return true;
-    });
-
-    if (!rotated) {
-      return reply
-        .code(401)
-        .send(errorBody(request.id, "UNAUTHENTICATED", "Refresh token sudah digunakan"));
+      request.log.warn({ userId: record.userId }, "Refresh token reuse detected, all sessions revoked");
+      return reject("REFRESH_TOKEN_REUSED", "Sesi tidak valid, silakan login kembali");
+    }
+    if (record.expiresAt.getTime() <= Date.now()) {
+      return reject("REFRESH_TOKEN_EXPIRED", "Sesi berakhir, silakan login kembali");
     }
 
+    const payload = await startSession(reply, record.user, record.id);
+    if (!payload) return reject("INVALID_REFRESH_TOKEN", "Sesi tidak valid, silakan login kembali");
+
     return reply.send({
-      data: sessionPayload(record.user, newRefreshToken),
+      data: { user: payload.user, expiresIn: payload.expiresIn },
       error: null,
       meta: { requestId: request.id },
     });
@@ -273,65 +312,76 @@ app.post("/refresh", async (request, reply) => {
   }
 });
 
-app.post("/logout", { preHandler: authGuard }, async (request, reply) => {
+app.post("/logout", async (request, reply) => {
   const body = request.body as { refreshToken?: string } | undefined;
-  if (body?.refreshToken) {
+  const presented = (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] || body?.refreshToken;
+  if (presented) {
     await prisma.refreshToken.updateMany({
-      where: { tokenHash: hashRefreshToken(body.refreshToken), revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-  } else {
-    await prisma.refreshToken.updateMany({
-      where: { userId: (request as AuthenticatedRequest).user.sub, revokedAt: null },
+      where: { tokenHash: hashRefreshToken(presented), revokedAt: null },
       data: { revokedAt: new Date() },
     });
   }
+  clearSession(reply);
   return reply.code(204).send();
 });
 
-app.get("/me", { preHandler: authGuard }, async (request, reply) => {
+const authGuardWithCookie: typeof authGuard = async (request, reply) => {
+  const cookieToken = (request.cookies as Record<string, string | undefined>)[ACCESS_COOKIE];
+  if (cookieToken && !request.headers.authorization) {
+    request.headers.authorization = \Bearer \\;
+  }
+  return authGuard(request, reply);
+};
+
+app.get("/me", { preHandler: authGuardWithCookie }, async (request, reply) => {
   const user = await prisma.user.findUnique({
     where: { id: (request as AuthenticatedRequest).user.sub },
-    select: { id: true, name: true, email: true, phone: true, role: true, avatarUrl: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      role: true,
+      avatarUrl: true,
+      createdAt: true,
+    },
   });
-  if (!user)
-    return reply.code(404).send(errorBody(request.id, "NOT_FOUND", "User tidak ditemukan"));
-  return { data: user, error: null, meta: { requestId: request.id } };
+
+  if (!user) {
+    return reply.code(404).send(errorBody(request.id, "USER_NOT_FOUND", "User tidak ditemukan"));
+  }
+
+  return reply.send({ data: user, error: null, meta: { requestId: request.id } });
 });
 
 app.setErrorHandler((error, request, reply) => {
-  if (error instanceof ZodError) {
-    return reply
-      .code(400)
-      .send(errorBody(request.id, "VALIDATION_ERROR", "Input tidak valid", error.flatten()));
-  }
   request.log.error({ err: error }, "Unhandled auth-service error");
   return reply
     .code(500)
     .send(errorBody(request.id, "INTERNAL_ERROR", "Terjadi kesalahan internal"));
 });
 
-async function main() {
-  outbox.start();
-  broker.connectWithRetry().catch((error) => {
-    app.log.error({ err: error }, "RabbitMQ unavailable; outbox will retry publishing");
-  });
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
-
-  const shutdown = async (signal: string) => {
-    app.log.info({ signal }, "Shutting down auth-service");
-    outbox.stop();
-    await broker.close();
-    await app.close();
-    await prisma.$disconnect();
-    await shutdownTracing();
-    process.exit(0);
-  };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+async function shutdown(signal: string) {
+  app.log.info({ signal }, "Shutting down auth-service");
+  outbox.stop();
+  await app.close();
+  await broker.close();
+  await prisma.\();
+  await shutdownTracing();
+  process.exit(0);
 }
 
-main().catch((error) => {
-  console.error(error);
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+async function start() {
+  await broker.connect();
+  outbox.start();
+  await app.listen({ port: env.PORT, host: "0.0.0.0" });
+}
+
+start().catch(async (error) => {
+  app.log.error(error);
+  await prisma.\();
   process.exit(1);
 });
