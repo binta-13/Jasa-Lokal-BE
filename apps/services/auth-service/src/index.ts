@@ -91,7 +91,11 @@ function sessionPayload(user: SessionUser) {
   return { user: publicUser(user), accessToken, expiresIn: env.ACCESS_TOKEN_TTL_SECONDS };
 }
 
-async function startSession(reply: import("fastify").FastifyReply, user: SessionUser, replaces?: string) {
+async function startSession(
+  reply: import("fastify").FastifyReply,
+  user: SessionUser,
+  replaces?: string,
+) {
   const refreshToken = createRefreshToken();
   const tokenHash = hashRefreshToken(refreshToken);
   const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
@@ -103,7 +107,9 @@ async function startSession(reply: import("fastify").FastifyReply, user: Session
         data: { revokedAt: new Date() },
       });
       if (revoked.count === 0) return false;
-      const next = await tx.refreshToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
+      const next = await tx.refreshToken.create({
+        data: { userId: user.id, tokenHash, expiresAt },
+      });
       await tx.refreshToken.update({ where: { id: replaces }, data: { replacedById: next.id } });
       return true;
     });
@@ -195,7 +201,9 @@ app.post("/register", async (request, reply) => {
 
     const payload = await startSession(reply, result.user);
     if (!payload) {
-      return reply.code(500).send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
+      return reply
+        .code(500)
+        .send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
     }
 
     return reply.code(201).send({
@@ -230,7 +238,9 @@ app.post("/login", async (request, reply) => {
 
     const payload = await startSession(reply, user);
     if (!payload) {
-      return reply.code(500).send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
+      return reply
+        .code(500)
+        .send(errorBody(request.id, "SESSION_CREATE_FAILED", "Gagal membuat sesi"));
     }
     return reply.send({
       data: { user: payload.user, expiresIn: payload.expiresIn },
@@ -253,10 +263,14 @@ app.post("/login", async (request, reply) => {
 app.post("/refresh", async (request, reply) => {
   try {
     const body = refreshRequestSchema.safeParse(request.body ?? {});
-    const presented = (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] || (body.success ? body.data.refreshToken : undefined);
+    const presented =
+      (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] ||
+      (body.success ? body.data.refreshToken : undefined);
     if (!presented) {
       clearSession(reply);
-      return reply.code(401).send(errorBody(request.id, "UNAUTHENTICATED", "Refresh token tidak valid"));
+      return reply
+        .code(401)
+        .send(errorBody(request.id, "UNAUTHENTICATED", "Refresh token tidak valid"));
     }
 
     const tokenHash = hashRefreshToken(presented);
@@ -276,7 +290,10 @@ app.post("/refresh", async (request, reply) => {
         where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      request.log.warn({ userId: record.userId }, "Refresh token reuse detected, all sessions revoked");
+      request.log.warn(
+        { userId: record.userId },
+        "Refresh token reuse detected, all sessions revoked",
+      );
       return reject("REFRESH_TOKEN_REUSED", "Sesi tidak valid, silakan login kembali");
     }
     if (record.expiresAt.getTime() <= Date.now()) {
@@ -306,7 +323,8 @@ app.post("/refresh", async (request, reply) => {
 
 app.post("/logout", async (request, reply) => {
   const body = request.body as { refreshToken?: string } | undefined;
-  const presented = (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] || body?.refreshToken;
+  const presented =
+    (request.cookies as Record<string, string | undefined>)[REFRESH_COOKIE] || body?.refreshToken;
   if (presented) {
     await prisma.refreshToken.updateMany({
       where: { tokenHash: hashRefreshToken(presented), revokedAt: null },

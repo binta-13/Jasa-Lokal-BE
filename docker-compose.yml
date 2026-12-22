@@ -400,5 +400,3 @@ volumes:
   jasakita-redis:
   jasakita-rabbitmq:
   jasakita-minio:
-
-
