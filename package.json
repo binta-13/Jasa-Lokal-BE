@@ -1,30 +1,35 @@
 {
-  "name": "jasa-lokal-be",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-"scripts": {
-  "build": "tsc",
-  "start": "node dist/index.js"
-},
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/binta-13/Jasa-Lokal-BE.git"
+  "name": "jasakita",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": "20.x"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/binta-13/Jasa-Lokal-BE/issues"
-  },
-  "homepage": "https://github.com/binta-13/Jasa-Lokal-BE#readme",
-  "dependencies": {
-    "express": "^5.3.0"
+  "scripts": {
+    "build": "pnpm -r build",
+    "build:shared": "pnpm --filter @jasakita/contracts --filter @jasakita/observability --filter @jasakita/service-kit build",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm -r --workspace-concurrency=1 db:generate",
+    "db:migrate": "pnpm -r --workspace-concurrency=1 db:migrate",
+    "db:deploy": "pnpm -r --workspace-concurrency=1 db:deploy",
+    "dev:gateway": "pnpm --filter @jasakita/api-gateway dev",
+    "dev:auth": "pnpm --filter @jasakita/auth-service dev",
+    "dev:provider": "pnpm --filter @jasakita/provider-service dev",
+    "dev:catalog": "pnpm --filter @jasakita/catalog-service dev",
+    "dev:order": "pnpm --filter @jasakita/order-service dev",
+    "dev:payment": "pnpm --filter @jasakita/payment-service dev",
+    "dev:search": "pnpm --filter @jasakita/search-service dev",
+    "dev:notification": "pnpm --filter @jasakita/notification-service dev",
+    "dev:review": "pnpm --filter @jasakita/review-service dev"
   },
   "devDependencies": {
-    "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
-    "typescript": "^7.0.2"
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "prettier": "^3.4.2",
+    "typescript-eslint": "^8.75.0"
   }
 }
