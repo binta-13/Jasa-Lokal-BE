@@ -39,9 +39,10 @@ async function forward(request: FastifyRequest, reply: FastifyReply, options: Pr
   const target = `${options.upstream.replace(/\/$/, "")}${suffix}`;
   const hasBody = !["GET", "HEAD", "OPTIONS"].includes(request.method);
   const rawBody = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
-  const body: string | Buffer | undefined = hasBody && request.body !== undefined
-    ? (rawBody ?? JSON.stringify(request.body ?? {}))
-    : undefined;
+  const body: string | Buffer | undefined =
+    hasBody && request.body !== undefined
+      ? (rawBody ?? JSON.stringify(request.body ?? {}))
+      : undefined;
 
   const permit = options.breaker?.tryAcquire();
   if (permit && !permit.allowed) {
