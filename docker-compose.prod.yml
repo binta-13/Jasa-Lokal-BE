@@ -1,0 +1,404 @@
+name: jasakita-production
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jasakita}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-jasakita}
+    volumes:
+      - jasakita-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+    logging: *default-logging
+
+  rabbitmq:
+    image: rabbitmq:3-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+    volumes:
+      - jasakita-rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks:
+      - data
+    logging: *default-logging
+
+  db-bootstrap:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jasakita}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD}
+      PROVIDER_DB_PASSWORD: ${PROVIDER_DB_PASSWORD:?set PROVIDER_DB_PASSWORD}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?set CATALOG_DB_PASSWORD}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD}
+      SEARCH_DB_PASSWORD: ${SEARCH_DB_PASSWORD:?set SEARCH_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD}
+      REVIEW_DB_PASSWORD: ${REVIEW_DB_PASSWORD:?set REVIEW_DB_PASSWORD}
+    volumes:
+      - ./infra/postgres/bootstrap.sh:/bootstrap.sh:ro
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+    logging: *default-logging
+
+  migrations:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-migrations:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:?set AUTH_DATABASE_URL}
+      PROVIDER_DATABASE_URL: ${PROVIDER_DATABASE_URL:?set PROVIDER_DATABASE_URL}
+      CATALOG_DATABASE_URL: ${CATALOG_DATABASE_URL:?set CATALOG_DATABASE_URL}
+      ORDER_DATABASE_URL: ${ORDER_DATABASE_URL:?set ORDER_DATABASE_URL}
+      PAYMENT_DATABASE_URL: ${PAYMENT_DATABASE_URL:?set PAYMENT_DATABASE_URL}
+      SEARCH_DATABASE_URL: ${SEARCH_DATABASE_URL:?set SEARCH_DATABASE_URL}
+      NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL:?set NOTIFICATION_DATABASE_URL}
+      REVIEW_DATABASE_URL: ${REVIEW_DATABASE_URL:?set REVIEW_DATABASE_URL}
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+    logging: *default-logging
+
+  api-gateway:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-api-gateway:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+      AUTH_SERVICE_URL: http://auth-service:4101
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+      ORDER_SERVICE_URL: http://order-service:4104
+      PAYMENT_SERVICE_URL: http://payment-service:4105
+      SEARCH_SERVICE_URL: http://search-service:4106
+      NOTIFICATION_SERVICE_URL: http://notification-service:4107
+      REVIEW_SERVICE_URL: http://review-service:4108
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-4000}:4000"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      search-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      review-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4000/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - public
+      - app
+    logging: *default-logging
+
+  auth-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-auth-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4101
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:?set AUTH_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4101/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  provider-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-provider-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4102
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PROVIDER_DATABASE_URL: ${PROVIDER_DATABASE_URL:?set PROVIDER_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4102/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  catalog-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-catalog-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4103
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      CATALOG_DATABASE_URL: ${CATALOG_DATABASE_URL:?set CATALOG_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4103/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  order-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-order-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4104
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      ORDER_DATABASE_URL: ${ORDER_DATABASE_URL:?set ORDER_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      CATALOG_SERVICE_URL: http://catalog-service:4103
+      PROVIDER_SERVICE_URL: http://provider-service:4102
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      provider-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4104/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  payment-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-payment-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4105
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PAYMENT_DATABASE_URL: ${PAYMENT_DATABASE_URL:?set PAYMENT_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?set PAYMENT_WEBHOOK_SECRET}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4105/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  search-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-search-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4106
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      SEARCH_DATABASE_URL: ${SEARCH_DATABASE_URL:?set SEARCH_DATABASE_URL}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4106/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  notification-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-notification-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4107
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL:?set NOTIFICATION_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4107/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  review-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io}/${IMAGE_OWNER:?set IMAGE_OWNER}/jasakita-review-service:${IMAGE_TAG:?set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4108
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      REVIEW_DATABASE_URL: ${REVIEW_DATABASE_URL:?set REVIEW_DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL:?set MESSAGE_BROKER_URL}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:4108/ready >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+    command:
+      - reverse-proxy
+      - --from
+      - ${API_DOMAIN:?set API_DOMAIN}
+      - --to
+      - api-gateway:4000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - public
+    logging: *default-logging
+
+networks:
+  public:
+  app:
+    internal: true
+  data:
+
+volumes:
+  jasakita-postgres:
+  jasakita-rabbitmq:
+  caddy_data:
+  caddy_config:

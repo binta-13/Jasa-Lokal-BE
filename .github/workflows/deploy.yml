@@ -1,0 +1,143 @@
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Existing image tag to deploy without rebuilding (for rollback). Leave empty to build the current commit."
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    if: github.event_name == 'push' || github.event.inputs.image_tag == '' || github.event.inputs.image_tag == null
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api-gateway
+            dockerfile: apps/api-gateway/Dockerfile
+          - name: auth-service
+            dockerfile: apps/services/auth-service/Dockerfile
+          - name: provider-service
+            dockerfile: apps/services/provider-service/Dockerfile
+          - name: catalog-service
+            dockerfile: apps/services/catalog-service/Dockerfile
+          - name: order-service
+            dockerfile: apps/services/order-service/Dockerfile
+          - name: payment-service
+            dockerfile: apps/services/payment-service/Dockerfile
+          - name: search-service
+            dockerfile: apps/services/search-service/Dockerfile
+          - name: notification-service
+            dockerfile: apps/services/notification-service/Dockerfile
+          - name: review-service
+            dockerfile: apps/services/review-service/Dockerfile
+          - name: migrations
+            dockerfile: infra/migrations/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve lowercase image owner
+        id: image
+        run: |
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.image.outputs.owner }}/jasakita-${{ matrix.name }}:${{ github.sha }}
+            ghcr.io/${{ steps.image.outputs.owner }}/jasakita-${{ matrix.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    needs: build-and-push
+    if: always() && github.ref == 'refs/heads/main' && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy compose files to server
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          fingerprint: ${{ secrets.SSH_FINGERPRINT }}
+          source: "docker-compose.prod.yml,infra/postgres/bootstrap.sh"
+          target: ${{ secrets.DEPLOY_PATH || '/opt/jasakita' }}
+          overwrite: true
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          fingerprint: ${{ secrets.SSH_FINGERPRINT }}
+          command_timeout: 10m
+          script_stop: true
+          script: |
+            set -eu
+
+            cd "${{ secrets.DEPLOY_PATH || '/opt/jasakita' }}"
+            test -f .env.production || { echo ".env.production is missing" >&2; exit 1; }
+            test -f docker-compose.prod.yml || { echo "docker-compose.prod.yml is missing" >&2; exit 1; }
+
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME || github.actor }}" --password-stdin
+
+            IMAGE_OWNER="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+            export IMAGE_OWNER
+            export IMAGE_TAG="${{ github.event.inputs.image_tag || github.sha }}"
+
+            compose() {
+              docker compose --env-file .env.production -f docker-compose.prod.yml "$@"
+            }
+
+            compose pull
+            compose run --rm db-bootstrap
+            compose run --rm migrations
+            compose up -d --remove-orphans
+
+            for attempt in $(seq 1 30); do
+              if compose exec -T api-gateway wget -q -O - http://127.0.0.1:4000/ready >/dev/null 2>&1; then
+                echo "Gateway is ready"
+                compose ps
+                exit 0
+              fi
+              sleep 5
+            done
+
+            echo "Gateway did not become ready in time" >&2
+            compose ps
+            exit 1
