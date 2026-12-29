@@ -60,5 +60,8 @@ export function createAuthGuard(secret: string) {
       });
     }
     (request as AuthenticatedRequest).user = claims;
+    // Token dari cookie dinormalisasi ke header, karena service meneruskan header ini saat
+    // memanggil service lain (mis. order/catalog -> provider /me).
+    request.headers.authorization = `Bearer ${token}`;
   };
 }
