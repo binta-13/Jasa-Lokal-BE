@@ -76,6 +76,7 @@ Gateway default: http://localhost:4000
 Dokumen tambahan:
 
 - [docs/api.md](./docs/api.md)
+- [docs/kekurangan-be.md](./docs/kekurangan-be.md)
 - [docs/runbooks/local-development.md](./docs/runbooks/local-development.md)
 - [docs/runbooks/migrations.md](./docs/runbooks/migrations.md)
 - [docs/runbooks/dead-letter-replay.md](./docs/runbooks/dead-letter-replay.md)
