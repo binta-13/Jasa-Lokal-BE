@@ -252,9 +252,32 @@ app.patch<{
   }
 
   try {
-    const profile = await prisma.providerProfile.update({
-      where: { userId: (request as AuthenticatedRequest).user.sub },
-      data,
+    const profile = await prisma.$transaction(async (tx) => {
+      const updated = await tx.providerProfile.update({
+        where: { userId: (request as AuthenticatedRequest).user.sub },
+        data,
+      });
+      const event = createEventEnvelope({
+        eventType: "provider.profile-updated.v1",
+        producer: service,
+        correlationId: request.id,
+        data: {
+          providerId: updated.id,
+          userId: updated.userId,
+          displayName: updated.displayName,
+          city: updated.city,
+          updatedAt: updated.updatedAt.toISOString(),
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: "ProviderProfile",
+          aggregateId: updated.id,
+          eventType: event.eventType,
+          payload: event as Prisma.InputJsonValue,
+        },
+      });
+      return updated;
     });
     return { data: profile, error: null, meta: { requestId: request.id } };
   } catch {

@@ -40,7 +40,9 @@ Kode error umum didefinisikan di
 - JWT wajib `alg=HS256`, `typ=JWT`, memiliki `sub`, `role`, `exp` valid.
 - Gateway meneruskan header/cookie; verifikasi identity dilakukan di setiap service.
 - Authorization resource (ownership/admin) dilakukan service pemilik resource.
-- Parameter path/query ID yang tidak valid (bukan UUID) dikembalikan sebagai `400 VALIDATION_ERROR`.
+- Parameter path/query ID yang tidak valid (bukan UUID) dikembalikan sebagai
+  `400 VALIDATION_ERROR` (kecuali `GET /api/v1/provider/:id` yang menyembunyikannya
+  sebagai `404`).
 
 ## Endpoint
 
