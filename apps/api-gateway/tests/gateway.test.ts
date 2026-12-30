@@ -100,7 +100,7 @@ describe("api-gateway", () => {
     await upstream.close();
   });
 
-  it("exposes /metrics", async () => {
+  it("hides /metrics when no metrics token is configured", async () => {
     const app = buildApp({
       webOrigins: ["http://localhost:3000"],
       rateLimitWindowMs: 60_000,
@@ -110,9 +110,47 @@ describe("api-gateway", () => {
     await app.ready();
 
     const response = await app.inject({ method: "GET", url: "/metrics" });
+    expect(response.statusCode).toBe(404);
+
+    await app.close();
+  });
+
+  it("protects /metrics with the configured token", async () => {
+    const app = buildApp({
+      webOrigins: ["http://localhost:3000"],
+      rateLimitWindowMs: 60_000,
+      rateLimitMax: 10,
+      metricsToken: "secret-metrics-token",
+      services: [],
+    });
+    await app.ready();
+
+    const unauthorized = await app.inject({ method: "GET", url: "/metrics" });
+    expect(unauthorized.statusCode).toBe(401);
+    expect(unauthorized.json()).toMatchObject({ error: { code: "UNAUTHENTICATED" } });
+
+    const wrongToken = await app.inject({
+      method: "GET",
+      url: "/metrics",
+      headers: { authorization: "Bearer wrong" },
+    });
+    expect(wrongToken.statusCode).toBe(401);
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/metrics",
+      headers: { authorization: "Bearer secret-metrics-token" },
+    });
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toContain("text/plain");
     expect(response.body).toContain("http_requests_total");
+
+    const viaHeader = await app.inject({
+      method: "GET",
+      url: "/metrics",
+      headers: { "x-metrics-token": "secret-metrics-token" },
+    });
+    expect(viaHeader.statusCode).toBe(200);
 
     await app.close();
   });
