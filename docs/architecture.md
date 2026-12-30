@@ -116,13 +116,20 @@ milik salah satu service.
 - Publish memakai RabbitMQ confirm channel; outbox hanya ditandai terkirim
   setelah broker ack.
 - Consumer gagal di-retry lewat delay queue dengan exponential backoff, lalu
-  masuk DLQ (`<queue>.dlq`) setelah batas percobaan.
+  masuk DLQ (`<queue>.dlq`) setelah batas percobaan. Routing dead-letter per
+  antrean memakai key `dlq.<queue>` (hindari fan-out).
 - Consumer menyimpan processed event untuk idempotensi.
-- Health check: `/health` (liveness) dan `/ready` (readiness database).
+- Health check: `/health` (liveness) dan `/ready` (readiness database). Gateway
+  mengekspos `/metrics` dan memproxy `/api/v1/<service>/metrics` Prometheus yang
+  dilindungi `METRICS_TOKEN` (disembunyikan bila token tidak diset).
+- Gateway: CORS, request ID, rate limit global + limit khusus auth sensitif,
+  `trustProxy` opsional (aktifkan hanya di belakang reverse proxy tepercaya), dan
+  circuit breaker upstream.
 - Graceful shutdown menutup HTTP server, broker, outbox, dan Prisma.
 
 ## Future work
 
 Sesuai guide, `chat-service` dan `admin-service` belum dibuat karena belum ada
-kebutuhan bounded context yang jelas. Observability lanjutan (metrics,
-OpenTelemetry tracing, alerting) dan replay tool DLQ tercatat di backlog.
+kebutuhan bounded context yang jelas. Observability dasar (metrics/OTel hook)
+sudah ada di kode, tetapi collector/dashboard/alerting production dan replay tool
+DLQ masih backlog.

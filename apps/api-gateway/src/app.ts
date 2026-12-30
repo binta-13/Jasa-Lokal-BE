@@ -68,9 +68,11 @@ export function buildApp(config: GatewayConfig) {
   const metrics = createMetrics({ serviceName: "api-gateway" });
   registerMetrics(app, metrics);
 
-  // Protect metrics from public access.
+  // Protect gateway and proxied upstream /metrics endpoints from public access.
   app.addHook("onRequest", async (request, reply) => {
-    if (request.url === "/metrics" || request.url.startsWith("/metrics?")) {
+    const path = request.url.split("?")[0];
+    const isMetrics = path === "/metrics" || /^\/api\/v1\/[^/]+\/metrics$/.test(path);
+    if (isMetrics) {
       const token = config.metricsToken?.trim();
       if (!token) {
         return reply.code(404).send({

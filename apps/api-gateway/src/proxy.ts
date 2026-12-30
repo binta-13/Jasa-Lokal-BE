@@ -14,6 +14,7 @@ const allowedRequestHeaders = [
   "accept",
   "x-request-id",
   "x-payment-signature",
+  "x-metrics-token",
   "cookie",
 ] as const;
 

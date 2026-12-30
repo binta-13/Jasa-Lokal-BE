@@ -154,4 +154,35 @@ describe("api-gateway", () => {
 
     await app.close();
   });
+
+  it("protects proxied upstream /metrics endpoints", async () => {
+    const upstream = Fastify();
+    upstream.get("/metrics", async () => "http_requests_total 1\n");
+    await upstream.listen({ port: 0, host: "127.0.0.1" });
+    const address = upstream.server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+
+    const app = buildApp({
+      webOrigins: ["http://localhost:3000"],
+      rateLimitWindowMs: 60_000,
+      rateLimitMax: 10,
+      metricsToken: "secret-metrics-token",
+      services: [["catalog", `http://127.0.0.1:${port}`]],
+    });
+    await app.ready();
+
+    const unauthorized = await app.inject({ method: "GET", url: "/api/v1/catalog/metrics" });
+    expect(unauthorized.statusCode).toBe(401);
+
+    const authorized = await app.inject({
+      method: "GET",
+      url: "/api/v1/catalog/metrics",
+      headers: { authorization: "Bearer secret-metrics-token" },
+    });
+    expect(authorized.statusCode).toBe(200);
+    expect(authorized.body).toContain("http_requests_total");
+
+    await app.close();
+    await upstream.close();
+  });
 });
