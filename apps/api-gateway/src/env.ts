@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+﻿import { resolve } from "node:path";
 import { loadEnvFile } from "node:process";
 import { z } from "zod";
 
@@ -16,8 +16,12 @@ const envSchema = z.object({
   WEB_ORIGIN: z.string().min(1).default("http://localhost:3000"),
   CORS_ORIGIN: z.string().optional(),
   LOG_LEVEL: z.string().default("info"),
+  TRUST_PROXY: z.coerce.boolean().default(false),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  METRICS_TOKEN: z.string().optional(),
   AUTH_SERVICE_URL: z.string().url().default("http://localhost:4101"),
   PROVIDER_SERVICE_URL: z.string().url().default("http://localhost:4102"),
   CATALOG_SERVICE_URL: z.string().url().default("http://localhost:4103"),

@@ -1,6 +1,8 @@
 import type {
   CatalogServiceUpdatedEvent,
   ProviderProfileApprovedEvent,
+  ProviderProfileRejectedEvent,
+  ProviderProfileUpdatedEvent,
   ReviewCreatedEvent,
   SearchProviderResult,
   SearchServiceResult,
@@ -54,18 +56,30 @@ export class PrismaSearchRepository implements SearchRepository {
       if (processed) return "ignored";
 
       const data = event.data;
+      const existing = await tx.searchService.findUnique({ where: { serviceId: data.serviceId } });
+      const incomingAt = new Date(data.updatedAt);
+      if (existing && existing.sourceUpdatedAt > incomingAt) {
+        await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
+        return "ignored";
+      }
+
+      const provider = await tx.searchProvider.findUnique({ where: { providerId: data.providerId } });
       await tx.searchService.upsert({
         where: { serviceId: data.serviceId },
         create: {
           serviceId: data.serviceId,
           providerId: data.providerId,
+          providerName: provider?.displayName ?? null,
+          city: provider?.city ?? null,
+          ratingAvg: provider?.ratingAvg ?? 0,
+          ratingCount: provider?.ratingCount ?? 0,
           categoryId: data.categoryId,
           title: data.title,
           description: data.description,
           priceType: data.priceType,
           price: data.price,
           isActive: data.isActive,
-          sourceUpdatedAt: new Date(data.updatedAt),
+          sourceUpdatedAt: incomingAt,
         },
         update: {
           categoryId: data.categoryId,
@@ -74,7 +88,15 @@ export class PrismaSearchRepository implements SearchRepository {
           priceType: data.priceType,
           price: data.price,
           isActive: data.isActive,
-          sourceUpdatedAt: new Date(data.updatedAt),
+          sourceUpdatedAt: incomingAt,
+          ...(provider
+            ? {
+                providerName: provider.displayName,
+                city: provider.city,
+                ratingAvg: provider.ratingAvg,
+                ratingCount: provider.ratingCount,
+              }
+            : {}),
         },
       });
 
@@ -124,6 +146,7 @@ export class PrismaSearchRepository implements SearchRepository {
           city: data.city ?? "",
           ratingAvg,
           ratingCount,
+          isActive: true,
         },
       });
 
@@ -131,6 +154,38 @@ export class PrismaSearchRepository implements SearchRepository {
         data: { eventId: event.eventId, eventType: event.eventType },
       });
 
+      return "processed";
+    });
+  }
+
+  async markProviderRejected(event: ProviderProfileRejectedEvent): Promise<"processed" | "ignored"> {
+    return this.prisma.$transaction(async (tx) => {
+      const processed = await tx.processedEvent.findUnique({ where: { eventId: event.eventId } });
+      if (processed) return "ignored";
+      const data = event.data;
+      const updatedAt = new Date(data.rejectedAt);
+      await tx.searchProvider.updateMany({ where: { providerId: data.providerId }, data: { verified: false, updatedAt } });
+      await tx.searchService.updateMany({ where: { providerId: data.providerId }, data: { isActive: false } });
+      await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
+      return "processed";
+    });
+  }
+
+  async updateProviderProfile(event: ProviderProfileUpdatedEvent): Promise<"processed" | "ignored"> {
+    return this.prisma.$transaction(async (tx) => {
+      const processed = await tx.processedEvent.findUnique({ where: { eventId: event.eventId } });
+      if (processed) return "ignored";
+      const data = event.data;
+      const updatedAt = new Date(data.updatedAt);
+      await tx.searchProvider.updateMany({
+        where: { providerId: data.providerId },
+        data: { displayName: data.displayName, city: data.city ?? "", updatedAt },
+      });
+      await tx.searchService.updateMany({
+        where: { providerId: data.providerId },
+        data: { providerName: data.displayName, city: data.city ?? "" },
+      });
+      await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
       return "processed";
     });
   }

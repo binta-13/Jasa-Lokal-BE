@@ -51,6 +51,18 @@ const samples: Record<keyof typeof eventSchemasByType, unknown> = {
       rejectedAt: "2026-12-04T10:00:00.000Z",
     },
   },
+  "provider.profile-updated.v1": {
+    ...base,
+    eventType: "provider.profile-updated.v1",
+    producer: "provider-service",
+    data: {
+      providerId: "33333333-3333-4333-8333-333333333333",
+      userId: "11111111-1111-4111-8111-111111111111",
+      displayName: "Budi Jasa",
+      city: "Bandung",
+      updatedAt: "2026-12-04T10:00:00.000Z",
+    },
+  },
   "catalog.service-updated.v1": {
     ...base,
     eventType: "catalog.service-updated.v1",

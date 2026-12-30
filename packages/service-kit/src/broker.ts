@@ -1,4 +1,4 @@
-import amqp, {
+﻿import amqp, {
   type Channel,
   type ChannelModel,
   type ConfirmChannel,
@@ -177,12 +177,15 @@ export class RabbitBroker {
 
     const dlq = `${subscription.queue}.dlq`;
     const retryQueue = `${subscription.queue}.retry`;
+    const deadLetterRoutingKey = `dlq.${subscription.queue}`;
 
     await channel.assertQueue(dlq, { durable: true });
-    await channel.bindQueue(dlq, DLX, "#");
+    // Bind only this queue's dead letters (avoid # fan-out to every DLQ).
+    await channel.bindQueue(dlq, DLX, deadLetterRoutingKey);
     await channel.assertQueue(subscription.queue, {
       durable: true,
       deadLetterExchange: DLX,
+      deadLetterRoutingKey,
     });
     await channel.assertQueue(retryQueue, {
       durable: true,

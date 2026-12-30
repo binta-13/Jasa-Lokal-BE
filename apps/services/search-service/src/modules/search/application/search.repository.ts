@@ -1,6 +1,8 @@
 import type {
   CatalogServiceUpdatedEvent,
   ProviderProfileApprovedEvent,
+  ProviderProfileRejectedEvent,
+  ProviderProfileUpdatedEvent,
   ReviewCreatedEvent,
   SearchProviderResult,
   SearchServiceResult,
@@ -34,6 +36,8 @@ export type PagedResult<T> = {
 export interface SearchRepository {
   indexService(event: CatalogServiceUpdatedEvent): Promise<"processed" | "ignored">;
   indexProvider(event: ProviderProfileApprovedEvent): Promise<"processed" | "ignored">;
+  markProviderRejected(event: ProviderProfileRejectedEvent): Promise<"processed" | "ignored">;
+  updateProviderProfile(event: ProviderProfileUpdatedEvent): Promise<"processed" | "ignored">;
   applyReview(event: ReviewCreatedEvent): Promise<"processed" | "ignored">;
   searchServices(
     input: SearchServicesInput,

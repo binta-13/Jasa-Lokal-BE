@@ -1,6 +1,8 @@
 import {
   catalogServiceUpdatedEventSchema,
   providerProfileApprovedEventSchema,
+  providerProfileRejectedEventSchema,
+  providerProfileUpdatedEventSchema,
   reviewCreatedEventSchema,
 } from "@jasakita/contracts";
 import type { FastifyBaseLogger } from "fastify";
@@ -34,6 +36,32 @@ export async function registerSearchConsumers(
       logger.info(
         { eventId: event.eventId, providerId: event.data.providerId, result },
         "Provider event indexed",
+      );
+    },
+  );
+
+  await broker.consume(
+    "search-service.provider-rejected",
+    ["provider.profile-rejected.v1"],
+    async (raw) => {
+      const event = providerProfileRejectedEventSchema.parse(raw);
+      const result = await search.markProviderRejected(event);
+      logger.info(
+        { eventId: event.eventId, providerId: event.data.providerId, result },
+        "Provider rejection indexed",
+      );
+    },
+  );
+
+  await broker.consume(
+    "search-service.provider-updated",
+    ["provider.profile-updated.v1"],
+    async (raw) => {
+      const event = providerProfileUpdatedEventSchema.parse(raw);
+      const result = await search.updateProviderProfile(event);
+      logger.info(
+        { eventId: event.eventId, providerId: event.data.providerId, result },
+        "Provider profile update indexed",
       );
     },
   );

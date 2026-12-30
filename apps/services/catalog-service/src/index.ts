@@ -7,6 +7,7 @@ import {
   createAuthGuard,
   CircuitBreaker,
   fetchJson,
+  isUuid,
   UpstreamError,
   type AuthenticatedRequest,
 } from "@jasakita/service-kit";
@@ -51,6 +52,8 @@ const error = (code: string, message: string) => ({
   meta: {},
 });
 const authGuard = createAuthGuard(env.JWT_SECRET);
+const badUuid = (request: any, reply: any, field = "id") =>
+  reply.code(400).send({ data: null, error: { code: "VALIDATION_ERROR", message: `${field} harus berupa UUID yang valid` }, meta: { requestId: request.id } });
 
 async function getMyProvider(request: FastifyRequest) {
   const authorization = request.headers.authorization ?? "";
@@ -151,6 +154,7 @@ app.post<{ Body: { name: string; slug: string; parentId?: string } }>(
     const { name, slug, parentId } = request.body;
     if (!name?.trim() || !slug?.trim())
       return reply.code(400).send(error("VALIDATION_ERROR", "Nama dan slug kategori wajib diisi"));
+    if (parentId && !isUuid(parentId)) return badUuid(request, reply, "parentId");
     try {
       const category = await prisma.category.create({
         data: { name: name.trim(), slug: slug.trim().toLowerCase(), parentId },
@@ -166,8 +170,10 @@ app.post<{ Body: { name: string; slug: string; parentId?: string } }>(
 
 app.get<{ Querystring: { providerId?: string; categoryId?: string; q?: string } }>(
   "/services",
-  async (request) => {
+  async (request, reply) => {
     const { providerId, categoryId, q } = request.query;
+    if (providerId && !isUuid(providerId)) return badUuid(request, reply, "providerId");
+    if (categoryId && !isUuid(categoryId)) return badUuid(request, reply, "categoryId");
     const items = await prisma.service.findMany({
       where: {
         isActive: true,
@@ -189,11 +195,27 @@ app.get<{ Querystring: { providerId?: string; categoryId?: string; q?: string } 
 );
 
 app.get<{ Params: { id: string } }>("/services/:id", async (request, reply) => {
+  if (!isUuid(request.params.id)) return badUuid(request, reply, "id");
   const item = await prisma.service.findUnique({ where: { id: request.params.id } });
   if (!item || !item.isActive)
     return reply.code(404).send(error("SERVICE_NOT_FOUND", "Layanan tidak ditemukan"));
   return { data: item, error: null, meta: {} };
 });
+
+app.get<{ Querystring: { includeInactive?: string } }>(
+  "/services/mine",
+  { preHandler: authGuard },
+  async (request, reply) => {
+    const provider = await getMyProvider(request);
+    if (!provider) return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
+    const includeInactive = request.query.includeInactive === "true";
+    const items = await prisma.service.findMany({
+      where: { providerId: provider.id, ...(includeInactive ? {} : { isActive: true }) },
+      orderBy: { createdAt: "desc" },
+    });
+    return { data: items, error: null, meta: { count: items.length, requestId: request.id } };
+  },
+);
 
 app.post<{
   Body: {
@@ -208,6 +230,8 @@ app.post<{
   const provider = claims.role === "ADMIN" ? null : await getMyProvider(request);
   if (claims.role !== "ADMIN" && !provider)
     return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
+  if (provider && provider.verificationStatus !== "VERIFIED")
+    return reply.code(403).send(error("FORBIDDEN", "Provider harus terverifikasi sebelum membuat layanan"));
 
   const body = request.body;
   if (
@@ -253,6 +277,7 @@ app.patch<{
   Params: { id: string };
   Body: { title?: string; description?: string; price?: number; isActive?: boolean };
 }>("/services/:id", { preHandler: authGuard }, async (request, reply) => {
+  if (!isUuid(request.params.id)) return badUuid(request, reply, "id");
   const existing = await assertServiceOwner(request, request.params.id);
   const body = request.body;
   if (body.price !== undefined && (!Number.isFinite(body.price) || body.price <= 0)) {
@@ -285,6 +310,7 @@ app.delete<{ Params: { id: string } }>(
   "/services/:id",
   { preHandler: authGuard },
   async (request, reply) => {
+    if (!isUuid(request.params.id)) return badUuid(request, reply, "id");
     const existing = await assertServiceOwner(request, request.params.id);
     await prisma.$transaction(async (tx) => {
       const updated = await tx.service.update({

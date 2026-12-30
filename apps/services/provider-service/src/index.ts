@@ -1,4 +1,4 @@
-import "./tracing";
+﻿import "./tracing";
 import Fastify from "fastify";
 import { Prisma, PrismaClient, VerificationStatus } from "./generated/client";
 import { env } from "./env";
@@ -366,6 +366,8 @@ app.patch<{ Params: { id: string }; Body: { status: "VERIFIED" | "REJECTED"; rea
   "/:id/verification",
   { preHandler: authGuard },
   async (request, reply) => {
+    if (!uuidPattern.test(request.params.id))
+      return reply.code(400).send(error("VALIDATION_ERROR", "id harus berupa UUID yang valid"));
     const claims = (request as AuthenticatedRequest).user;
     if (claims.role !== "ADMIN")
       return reply

@@ -1,4 +1,5 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+﻿import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { uuidParamsGuard } from "@jasakita/service-kit";
 import type { NotificationController } from "./notification.controller";
 import type { NotificationRepository } from "../application/notification.repository";
 
@@ -16,7 +17,7 @@ export async function registerNotificationRoutes(
   });
   app.patch<{ Params: { id: string } }>(
     "/notifications/:id/read",
-    { preHandler: authGuard },
+    { preHandler: [uuidParamsGuard("id"), authGuard] },
     controller.markRead,
   );
 }

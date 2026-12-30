@@ -1,4 +1,4 @@
-import Fastify, { type FastifyRequest } from "fastify";
+﻿import Fastify, { type FastifyRequest } from "fastify";
 import { CircuitBreaker } from "@jasakita/service-kit";
 import {
   createMetrics,
@@ -14,10 +14,17 @@ export type GatewayService = readonly [name: string, upstream: string];
 export type GatewayConfig = {
   /** Browser origins allowed to call the gateway. */
   webOrigins: string[];
+  /** Trust reverse proxy headers (set true only behind a known proxy like Caddy). */
+  trustProxy?: boolean;
   /** Rate-limit window in milliseconds. */
   rateLimitWindowMs: number;
   /** Maximum requests per client per window. */
   rateLimitMax: number;
+  /** Stricter limit for auth endpoints (login/register/refresh). */
+  authRateLimitWindowMs?: number;
+  authRateLimitMax?: number;
+  /** Optional token required to read /metrics. */
+  metricsToken?: string;
   /** Upstream service name and base URL pairs. */
   services: readonly GatewayService[];
   /** Timeout applied to proxied requests. Defaults to 5s. */
@@ -36,6 +43,10 @@ function clientKey(request: FastifyRequest) {
   return request.ip || "unknown";
 }
 
+function isAuthSensitive(url: string) {
+  return /^\/api\/v1\/auth\/(login|register|refresh)(\?|$)/.test(url);
+}
+
 /**
  * Builds the API gateway without binding a port. Keeping construction and
  * listening separate lets integration tests inject requests with
@@ -51,10 +62,26 @@ export function buildApp(config: GatewayConfig) {
     requestIdHeader: "x-request-id",
     genReqId: createRequestId,
     bodyLimit: 1_048_576,
+    trustProxy: config.trustProxy ?? false,
   });
 
   const metrics = createMetrics({ serviceName: "api-gateway" });
   registerMetrics(app, metrics);
+
+  // Protect metrics from public access.
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.url === "/metrics" || request.url.startsWith("/metrics?")) {
+      const token = config.metricsToken?.trim();
+      if (!token) {
+        return reply.code(404).send({ data: null, error: { code: "NOT_FOUND", message: "Not found" }, meta: { requestId: request.id } });
+      }
+      const header = request.headers.authorization;
+      const presented = header?.startsWith("Bearer ") ? header.slice(7) : (request.headers["x-metrics-token"] as string | undefined);
+      if (presented !== token) {
+        return reply.code(401).send({ data: null, error: { code: "UNAUTHENTICATED", message: "Unauthorized" }, meta: { requestId: request.id } });
+      }
+    }
+  });
 
   // Preserve the raw JSON body so downstream webhook consumers can verify HMAC
   // signatures over the exact bytes the client signed.
@@ -68,6 +95,7 @@ export function buildApp(config: GatewayConfig) {
   });
 
   const buckets = new Map<string, Bucket>();
+  const authBuckets = new Map<string, Bucket>();
 
   app.addHook("onRequest", async (request, reply) => {
     const origin = request.headers.origin;
@@ -80,7 +108,7 @@ export function buildApp(config: GatewayConfig) {
     reply.header("access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
     reply.header(
       "access-control-allow-headers",
-      "authorization,content-type,x-request-id,x-payment-signature",
+      "authorization,content-type,x-request-id,x-payment-signature,x-metrics-token",
     );
     reply.header("access-control-max-age", "600");
     reply.header("x-content-type-options", "nosniff");
@@ -96,6 +124,26 @@ export function buildApp(config: GatewayConfig) {
 
     const now = Date.now();
     const key = clientKey(request);
+
+    // Stricter limit for auth-sensitive endpoints to slow credential stuffing.
+    if (isAuthSensitive(request.url)) {
+      const windowMs = config.authRateLimitWindowMs ?? config.rateLimitWindowMs;
+      const max = config.authRateLimitMax ?? Math.min(config.rateLimitMax, 20);
+      const bucket = authBuckets.get(key);
+      if (!bucket || bucket.resetAt <= now) {
+        authBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      } else if (bucket.count >= max) {
+        reply.header("retry-after", String(Math.ceil((bucket.resetAt - now) / 1000)));
+        return reply.code(429).send({
+          data: null,
+          error: { code: "RATE_LIMITED", message: "Terlalu banyak percobaan, coba lagi nanti" },
+          meta: { requestId: request.id },
+        });
+      } else {
+        bucket.count += 1;
+      }
+    }
+
     const bucket = buckets.get(key);
 
     if (!bucket || bucket.resetAt <= now) {
@@ -123,6 +171,9 @@ export function buildApp(config: GatewayConfig) {
     const now = Date.now();
     for (const [key, bucket] of buckets) {
       if (bucket.resetAt <= now) buckets.delete(key);
+    }
+    for (const [key, bucket] of authBuckets) {
+      if (bucket.resetAt <= now) authBuckets.delete(key);
     }
   }, config.rateLimitWindowMs);
   cleanup.unref();

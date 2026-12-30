@@ -1,4 +1,4 @@
-import "./tracing";
+﻿import "./tracing";
 import { buildApp } from "./app";
 import { env } from "./env";
 import { shutdownTracing } from "@jasakita/observability";
@@ -19,8 +19,12 @@ const app = buildApp({
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean),
+  trustProxy: env.TRUST_PROXY,
   rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
   rateLimitMax: env.RATE_LIMIT_MAX,
+  authRateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
+  authRateLimitMax: env.AUTH_RATE_LIMIT_MAX,
+  metricsToken: env.METRICS_TOKEN,
   services,
 });
 

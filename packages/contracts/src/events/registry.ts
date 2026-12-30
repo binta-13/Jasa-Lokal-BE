@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { userRegisteredEventSchema } from "./identity";
-import { providerProfileApprovedEventSchema, providerProfileRejectedEventSchema } from "./provider";
+import { providerProfileApprovedEventSchema, providerProfileRejectedEventSchema, providerProfileUpdatedEventSchema } from "./provider";
 import { catalogServiceUpdatedEventSchema } from "./catalog";
 import {
   orderAcceptedEventSchema,
@@ -20,6 +20,7 @@ export const eventSchemasByType = {
   "identity.user-registered.v1": userRegisteredEventSchema,
   "provider.profile-approved.v1": providerProfileApprovedEventSchema,
   "provider.profile-rejected.v1": providerProfileRejectedEventSchema,
+  "provider.profile-updated.v1": providerProfileUpdatedEventSchema,
   "catalog.service-updated.v1": catalogServiceUpdatedEventSchema,
   "order.created.v1": orderCreatedEventSchema,
   "order.accepted.v1": orderAcceptedEventSchema,
