@@ -73,12 +73,22 @@ export function buildApp(config: GatewayConfig) {
     if (request.url === "/metrics" || request.url.startsWith("/metrics?")) {
       const token = config.metricsToken?.trim();
       if (!token) {
-        return reply.code(404).send({ data: null, error: { code: "NOT_FOUND", message: "Not found" }, meta: { requestId: request.id } });
+        return reply.code(404).send({
+          data: null,
+          error: { code: "NOT_FOUND", message: "Not found" },
+          meta: { requestId: request.id },
+        });
       }
       const header = request.headers.authorization;
-      const presented = header?.startsWith("Bearer ") ? header.slice(7) : (request.headers["x-metrics-token"] as string | undefined);
+      const presented = header?.startsWith("Bearer ")
+        ? header.slice(7)
+        : (request.headers["x-metrics-token"] as string | undefined);
       if (presented !== token) {
-        return reply.code(401).send({ data: null, error: { code: "UNAUTHENTICATED", message: "Unauthorized" }, meta: { requestId: request.id } });
+        return reply.code(401).send({
+          data: null,
+          error: { code: "UNAUTHENTICATED", message: "Unauthorized" },
+          meta: { requestId: request.id },
+        });
       }
     }
   });

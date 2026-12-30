@@ -53,7 +53,11 @@ const error = (code: string, message: string) => ({
 });
 const authGuard = createAuthGuard(env.JWT_SECRET);
 const badUuid = (request: any, reply: any, field = "id") =>
-  reply.code(400).send({ data: null, error: { code: "VALIDATION_ERROR", message: `${field} harus berupa UUID yang valid` }, meta: { requestId: request.id } });
+  reply.code(400).send({
+    data: null,
+    error: { code: "VALIDATION_ERROR", message: `${field} harus berupa UUID yang valid` },
+    meta: { requestId: request.id },
+  });
 
 async function getMyProvider(request: FastifyRequest) {
   const authorization = request.headers.authorization ?? "";
@@ -207,7 +211,8 @@ app.get<{ Querystring: { includeInactive?: string } }>(
   { preHandler: authGuard },
   async (request, reply) => {
     const provider = await getMyProvider(request);
-    if (!provider) return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
+    if (!provider)
+      return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
     const includeInactive = request.query.includeInactive === "true";
     const items = await prisma.service.findMany({
       where: { providerId: provider.id, ...(includeInactive ? {} : { isActive: true }) },
@@ -231,7 +236,9 @@ app.post<{
   if (claims.role !== "ADMIN" && !provider)
     return reply.code(403).send(error("FORBIDDEN", "Profil provider belum tersedia"));
   if (provider && provider.verificationStatus !== "VERIFIED")
-    return reply.code(403).send(error("FORBIDDEN", "Provider harus terverifikasi sebelum membuat layanan"));
+    return reply
+      .code(403)
+      .send(error("FORBIDDEN", "Provider harus terverifikasi sebelum membuat layanan"));
 
   const body = request.body;
   if (

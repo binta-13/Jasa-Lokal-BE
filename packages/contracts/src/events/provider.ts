@@ -34,7 +34,6 @@ export type ProviderProfileRejectedEvent = DomainEvent<
   z.infer<typeof providerProfileRejectedEventSchema>["data"]
 >;
 
-
 export const providerProfileUpdatedEventSchema = defineEvent(
   "provider.profile-updated.v1",
   z.object({

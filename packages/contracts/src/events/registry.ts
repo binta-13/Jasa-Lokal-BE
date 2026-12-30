@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { userRegisteredEventSchema } from "./identity";
-import { providerProfileApprovedEventSchema, providerProfileRejectedEventSchema, providerProfileUpdatedEventSchema } from "./provider";
+import {
+  providerProfileApprovedEventSchema,
+  providerProfileRejectedEventSchema,
+  providerProfileUpdatedEventSchema,
+} from "./provider";
 import { catalogServiceUpdatedEventSchema } from "./catalog";
 import {
   orderAcceptedEventSchema,

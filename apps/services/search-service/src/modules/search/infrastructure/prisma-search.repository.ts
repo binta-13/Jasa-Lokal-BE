@@ -59,11 +59,15 @@ export class PrismaSearchRepository implements SearchRepository {
       const existing = await tx.searchService.findUnique({ where: { serviceId: data.serviceId } });
       const incomingAt = new Date(data.updatedAt);
       if (existing && existing.sourceUpdatedAt > incomingAt) {
-        await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
+        await tx.processedEvent.create({
+          data: { eventId: event.eventId, eventType: event.eventType },
+        });
         return "ignored";
       }
 
-      const provider = await tx.searchProvider.findUnique({ where: { providerId: data.providerId } });
+      const provider = await tx.searchProvider.findUnique({
+        where: { providerId: data.providerId },
+      });
       await tx.searchService.upsert({
         where: { serviceId: data.serviceId },
         create: {
@@ -158,20 +162,32 @@ export class PrismaSearchRepository implements SearchRepository {
     });
   }
 
-  async markProviderRejected(event: ProviderProfileRejectedEvent): Promise<"processed" | "ignored"> {
+  async markProviderRejected(
+    event: ProviderProfileRejectedEvent,
+  ): Promise<"processed" | "ignored"> {
     return this.prisma.$transaction(async (tx) => {
       const processed = await tx.processedEvent.findUnique({ where: { eventId: event.eventId } });
       if (processed) return "ignored";
       const data = event.data;
       const updatedAt = new Date(data.rejectedAt);
-      await tx.searchProvider.updateMany({ where: { providerId: data.providerId }, data: { verified: false, updatedAt } });
-      await tx.searchService.updateMany({ where: { providerId: data.providerId }, data: { isActive: false } });
-      await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
+      await tx.searchProvider.updateMany({
+        where: { providerId: data.providerId },
+        data: { verified: false, updatedAt },
+      });
+      await tx.searchService.updateMany({
+        where: { providerId: data.providerId },
+        data: { isActive: false },
+      });
+      await tx.processedEvent.create({
+        data: { eventId: event.eventId, eventType: event.eventType },
+      });
       return "processed";
     });
   }
 
-  async updateProviderProfile(event: ProviderProfileUpdatedEvent): Promise<"processed" | "ignored"> {
+  async updateProviderProfile(
+    event: ProviderProfileUpdatedEvent,
+  ): Promise<"processed" | "ignored"> {
     return this.prisma.$transaction(async (tx) => {
       const processed = await tx.processedEvent.findUnique({ where: { eventId: event.eventId } });
       if (processed) return "ignored";
@@ -185,7 +201,9 @@ export class PrismaSearchRepository implements SearchRepository {
         where: { providerId: data.providerId },
         data: { providerName: data.displayName, city: data.city ?? "" },
       });
-      await tx.processedEvent.create({ data: { eventId: event.eventId, eventType: event.eventType } });
+      await tx.processedEvent.create({
+        data: { eventId: event.eventId, eventType: event.eventType },
+      });
       return "processed";
     });
   }
